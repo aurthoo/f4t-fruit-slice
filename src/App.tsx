@@ -99,7 +99,7 @@ function App() {
       <main>
         <FruitSlice />
       </main>
-      <div className="footer">Made by Aurtho · v1.0.1</div>
+      <div className="footer">Made by Aurtho · v1.1.1</div>
     </>
   );
 }
