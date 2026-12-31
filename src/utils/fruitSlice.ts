@@ -65,12 +65,16 @@ export interface FloatText {
 export type DeadReason = "bomb" | "miss";
 export type GamePhase = "ready" | "playing" | "over";
 
-export interface GameResult {
+export interface PlayerScore {
+  id: string;
   score: number;
-  best: number;
-  isRecord: boolean;
-  medal: string;
+}
+
+export interface GameResult {
+  scores: { id: string; score: number }[];
+  winnerId: string | null;
   reason: DeadReason;
+  medal: string;
 }
 
 export type FruitSliceEvent =
@@ -87,14 +91,15 @@ export interface StepResult {
 
 export interface FruitSliceWorld {
   phase: GamePhase;
+  players: PlayerScore[];
+  lives: number;
   items: FruitItem[];
   halves: FruitHalf[];
   sparks: Spark[];
   floats: FloatText[];
-  score: number;
-  lives: number;
-  best: number;
   deadReason: DeadReason | null;
+  winnerId: string | null;
+  comboOwner: string | null;
   shake: number;
   comboT: number;
   slicedInSwipe: number;
@@ -102,17 +107,18 @@ export interface FruitSliceWorld {
   waveN: number;
 }
 
-export function createWorld(best = 0): FruitSliceWorld {
+export function createWorld(): FruitSliceWorld {
   return {
     phase: "ready",
+    players: [],
     items: [],
     halves: [],
     sparks: [],
     floats: [],
-    score: 0,
     lives: MAX_LIVES,
-    best,
     deadReason: null,
+    winnerId: null,
+    comboOwner: null,
     shake: 0,
     comboT: 0,
     slicedInSwipe: 0,
@@ -121,15 +127,17 @@ export function createWorld(best = 0): FruitSliceWorld {
   };
 }
 
-export function startGame(world: FruitSliceWorld): void {
+export function startGame(world: FruitSliceWorld, playerIds: string[]): void {
   world.phase = "playing";
+  world.players = playerIds.map((id) => ({ id, score: 0 }));
   world.items = [];
   world.halves = [];
   world.sparks = [];
   world.floats = [];
-  world.score = 0;
   world.lives = MAX_LIVES;
   world.deadReason = null;
+  world.winnerId = null;
+  world.comboOwner = null;
   world.shake = 0;
   world.comboT = 0;
   world.slicedInSwipe = 0;
@@ -204,19 +212,49 @@ function explodeBomb(world: FruitSliceWorld, x: number, y: number): void {
 function finishWorld(world: FruitSliceWorld, reason: DeadReason): GameResult {
   world.phase = "over";
   world.deadReason = reason;
+  world.winnerId = buildResult(world).winnerId;
+  world.comboOwner = null;
+  world.slicedInSwipe = 0;
 
-  const isRecord = world.score > world.best;
-  if (isRecord) world.best = world.score;
+  return buildResult(world);
+}
 
-  const result: GameResult = {
-    score: world.score,
-    best: world.best,
-    isRecord,
-    medal: isRecord ? "👑" : world.score >= 30 ? "🥇" : "🥉",
-    reason,
+function addScore(world: FruitSliceWorld, playerId: string, amount: number): void {
+  const player = world.players.find((entry) => entry.id === playerId);
+  if (player) player.score += amount;
+}
+
+function medalForScores(
+  scores: { id: string; score: number }[],
+  winnerId: string | null,
+): string {
+  if (!winnerId) return "🤝";
+  const winner = scores.find((entry) => entry.id === winnerId);
+  if (!winner) return "🤝";
+  if (winner.score >= 50) return "👑";
+  if (winner.score >= 30) return "🥇";
+  return "🥉";
+}
+
+export function buildResult(world: FruitSliceWorld): GameResult {
+  const scores = world.players.map((entry) => ({
+    id: entry.id,
+    score: entry.score,
+  }));
+  const top = Math.max(0, ...scores.map((entry) => entry.score));
+  const winners = top > 0 ? scores.filter((entry) => entry.score === top) : [];
+  const winnerId = winners.length === 1 ? winners[0].id : null;
+
+  return {
+    scores,
+    winnerId,
+    reason: world.deadReason ?? "miss",
+    medal: medalForScores(scores, winnerId),
   };
+}
 
-  return result;
+export function getResult(world: FruitSliceWorld): GameResult {
+  return buildResult(world);
 }
 
 export function bladeSweep(
@@ -225,8 +263,12 @@ export function bladeSweep(
   y1: number,
   x2: number,
   y2: number,
+  slicerId: string,
 ): StepResult {
   if (world.phase !== "playing") return { events: [], result: null };
+  if (!world.players.some((entry) => entry.id === slicerId)) {
+    return { events: [], result: null };
+  }
 
   const events: FruitSliceEvent[] = [];
   let nx = x2 - x1;
@@ -245,6 +287,8 @@ export function bladeSweep(
       explodeBomb(world, item.x, item.y);
       world.lives -= 1;
       world.shake = 20;
+      world.comboOwner = null;
+      world.slicedInSwipe = 0;
       events.push({ type: "boom" });
 
       if (world.lives <= 0) {
@@ -254,8 +298,13 @@ export function bladeSweep(
       }
     } else {
       cutFruit(world, item, nx, ny);
-      world.score += 1;
-      world.slicedInSwipe += 1;
+      addScore(world, slicerId, 1);
+      if (world.comboOwner === slicerId) {
+        world.slicedInSwipe += 1;
+      } else {
+        world.comboOwner = slicerId;
+        world.slicedInSwipe = 1;
+      }
       world.comboT = COMBO_WINDOW;
       events.push({ type: "slice", kind: item.kind });
     }
@@ -264,8 +313,12 @@ export function bladeSweep(
   return { events, result: null };
 }
 
+function totalScore(world: FruitSliceWorld): number {
+  return world.players.reduce((sum, entry) => sum + entry.score, 0);
+}
+
 function difficulty(world: FruitSliceWorld): number {
-  return Math.min(1, world.score / 55);
+  return Math.min(1, totalScore(world) / 55);
 }
 
 function spawnOne(world: FruitSliceWorld, forceFruit: boolean): void {
@@ -373,8 +426,8 @@ export function update(
   if (world.comboT > 0) {
     world.comboT -= dt;
     if (world.comboT <= 0) {
-      if (world.slicedInSwipe >= COMBO_MIN) {
-        world.score += world.slicedInSwipe;
+      if (world.comboOwner && world.slicedInSwipe >= COMBO_MIN) {
+        addScore(world, world.comboOwner, world.slicedInSwipe);
         world.floats.push({
           x: W / 2,
           y: H * 0.42,
@@ -384,6 +437,7 @@ export function update(
         });
         events.push({ type: "combo", count: world.slicedInSwipe });
       }
+      world.comboOwner = null;
       world.slicedInSwipe = 0;
     }
   }

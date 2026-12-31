@@ -1,30 +1,45 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   H,
   KINDS,
-  MAX_LIVES,
   W,
-  bladeSweep,
-  createWorld,
-  startGame,
   update,
   type FruitSliceEvent,
   type FruitSliceWorld,
   type GameResult,
 } from "../utils/fruitSlice";
-import { useGameStore } from "../store/gameStore";
-
-type Phase = "ready" | "playing" | "over";
-
-interface Hud {
-  score: number;
-  lives: number;
-}
 
 interface BladePoint {
   x: number;
   y: number;
   t: number;
+}
+
+interface ScoreEntry {
+  id: string;
+  score: number;
+}
+
+interface FruitSliceProps {
+  worldRef: RefObject<FruitSliceWorld | null>;
+  role: "owner" | "guest" | "spectator";
+  canSlice: boolean;
+  onSweep: (x1: number, y1: number, x2: number, y2: number) => void;
+  onFrame: (world: FruitSliceWorld) => void;
+  onResult: (result: GameResult) => void;
+  scores: ScoreEntry[];
+  lives: number;
+  best: number;
+  myId: string | null;
+  muted: boolean;
+  onToggleMute: () => void;
+  overlay?: ReactNode;
 }
 
 function clamp01(value: number): number {
@@ -220,31 +235,46 @@ function drawFruitSlice(
   ctx.restore();
 }
 
-export default function FruitSlice() {
+export default function FruitSlice({
+  worldRef,
+  role,
+  canSlice,
+  onSweep,
+  onFrame,
+  onResult,
+  scores,
+  lives,
+  best,
+  myId,
+  muted,
+  onToggleMute,
+  overlay,
+}: FruitSliceProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const worldRef = useRef<FruitSliceWorld | null>(null);
   const bladeRef = useRef<BladePoint[]>([]);
   const holdingRef = useRef(false);
-  const mutedRef = useRef(false);
+  const mutedRef = useRef(muted);
   const audioRef = useRef<AudioContext | null>(null);
-
-  const best = useGameStore((state) => state.best);
-  const muted = useGameStore((state) => state.muted);
-  const setBest = useGameStore((state) => state.setBest);
-  const toggleMuted = useGameStore((state) => state.toggleMuted);
-
-  const [phase, setPhase] = useState<Phase>("ready");
-  const [hud, setHud] = useState<Hud>({ score: 0, lives: MAX_LIVES });
-  const [final, setFinal] = useState<GameResult | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  if (worldRef.current === null) {
-    worldRef.current = createWorld(best);
-  }
+  const roleRef = useRef(role);
+  const canSliceRef = useRef(canSlice);
+  const onSweepRef = useRef(onSweep);
+  const onFrameRef = useRef(onFrame);
+  const onResultRef = useRef(onResult);
+  const prevMyScoreRef = useRef(0);
+  const prevLivesRef = useRef(lives);
+  const initializedRef = useRef(false);
 
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
+
+  useEffect(() => {
+    roleRef.current = role;
+    canSliceRef.current = canSlice;
+    onSweepRef.current = onSweep;
+    onFrameRef.current = onFrame;
+    onResultRef.current = onResult;
+  }, [role, canSlice, onSweep, onFrame, onResult]);
 
   const beep = useCallback(
     (
@@ -284,6 +314,30 @@ export default function FruitSlice() {
     [],
   );
 
+  // Guests hear the result of their own slices from the authoritative snapshot.
+  useEffect(() => {
+    if (role !== "guest") return;
+    const myScore = scores.find((entry) => entry.id === myId)?.score ?? 0;
+
+    if (!initializedRef.current) {
+      prevMyScoreRef.current = myScore;
+      prevLivesRef.current = lives;
+      initializedRef.current = true;
+      return;
+    }
+
+    if (myScore > prevMyScoreRef.current) {
+      const gained = Math.min(myScore - prevMyScoreRef.current, 5);
+      beep(620 + gained * 90, 0.06, "triangle", 0.07);
+    }
+    if (lives < prevLivesRef.current) {
+      beep(90, 0.35, "sawtooth", 0.14);
+    }
+
+    prevMyScoreRef.current = myScore;
+    prevLivesRef.current = lives;
+  }, [scores, lives, role, myId, beep]);
+
   const playEvent = useCallback(
     (event: FruitSliceEvent) => {
       switch (event.type) {
@@ -308,56 +362,11 @@ export default function FruitSlice() {
     [beep],
   );
 
-  const syncHud = useCallback((world: FruitSliceWorld) => {
-    setHud((previous) =>
-      previous.score === world.score && previous.lives === world.lives
-        ? previous
-        : { score: world.score, lives: world.lives },
-    );
-  }, []);
-
-  const handleResult = useCallback(
-    (result: GameResult) => {
-      if (result.isRecord) setBest(result.best);
-      setFinal(result);
-      setPhase("over");
-      setCopied(false);
-    },
-    [setBest],
-  );
-
   const playEvents = useCallback(
-    (
-      events: FruitSliceEvent[],
-      result: GameResult | null,
-    ) => {
+    (events: FruitSliceEvent[]) => {
       for (const event of events) playEvent(event);
-      if (result) handleResult(result);
     },
-    [playEvent, handleResult],
-  );
-
-  const beginGame = useCallback(() => {
-    const world = createWorld(best);
-    startGame(world);
-    worldRef.current = world;
-    bladeRef.current = [];
-    holdingRef.current = false;
-    setFinal(null);
-    setCopied(false);
-    setHud({ score: 0, lives: MAX_LIVES });
-    setPhase("playing");
-  }, [best]);
-
-  const sweep = useCallback(
-    (x1: number, y1: number, x2: number, y2: number) => {
-      const world = worldRef.current;
-      if (!world || world.phase !== "playing") return;
-      const { events, result } = bladeSweep(world, x1, y1, x2, y2);
-      playEvents(events, result);
-      syncHud(world);
-    },
-    [playEvents, syncHud],
+    [playEvent],
   );
 
   const pointFromEvent = (
@@ -378,36 +387,25 @@ export default function FruitSlice() {
     event: React.PointerEvent<HTMLCanvasElement>,
   ) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (!canSliceRef.current) return;
     const world = worldRef.current;
-    if (!world) return;
-
-    if (world.phase === "ready") {
-      beginGame();
-      return;
-    }
-    if (world.phase !== "playing") return;
+    if (!world || world.phase !== "playing") return;
 
     holdingRef.current = true;
     const point = pointFromEvent(event);
     if (!point) return;
-
-    const blade = bladeRef.current;
-    blade.push(point);
-    if (blade.length > 1) {
-      const previous = blade[blade.length - 2];
-      sweep(previous.x, previous.y, point.x, point.y);
-    }
-
+    bladeRef.current.push(point);
     try {
       canvasRef.current?.setPointerCapture(event.pointerId);
     } catch {
-      // Pointer capture is a enhancement; the game still works without it.
+      // Pointer capture is an enhancement; the game still works without it.
     }
   };
 
   const handlePointerMove = (
     event: React.PointerEvent<HTMLCanvasElement>,
   ) => {
+    if (!canSliceRef.current) return;
     const world = worldRef.current;
     if (!world || world.phase !== "playing") return;
 
@@ -428,7 +426,7 @@ export default function FruitSlice() {
         blade.push(point);
         return;
       }
-      sweep(previous.x, previous.y, point.x, point.y);
+      onSweepRef.current(previous.x, previous.y, point.x, point.y);
     }
 
     blade.push(point);
@@ -462,60 +460,6 @@ export default function FruitSlice() {
   const handlePointerLeave = () => {
     if (!holdingRef.current) bladeRef.current = [];
   };
-
-  const shareScore = useCallback(async () => {
-    const world = worldRef.current;
-    if (!world) return;
-
-    const text = `Fruit Slice — ${world.score} points\n${window.location.href}`;
-
-    const done = () => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    };
-
-    const fallback = () => {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      try {
-        document.execCommand("copy");
-        done();
-      } catch {
-        // Clipboard unavailable; leave the score on screen.
-      }
-      document.body.removeChild(area);
-    };
-
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        done();
-      } else {
-        fallback();
-      }
-    } catch {
-      fallback();
-    }
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase();
-      if (key !== " " && key !== "enter") return;
-      event.preventDefault();
-
-      const world = worldRef.current;
-      if (!world) return;
-      if (world.phase === "ready" || world.phase === "over") beginGame();
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [beginGame]);
 
   useEffect(() => {
     const endAnyPointer = () => endHold();
@@ -561,13 +505,13 @@ export default function FruitSlice() {
         bladeRef.current.shift();
       }
 
-      if (world.phase === "playing") {
+      if (roleRef.current === "owner" && world.phase === "playing") {
         const { events, result } = update(world, dt);
-        playEvents(events, result);
-        syncHud(world);
-        if (result) handleResult(result);
+        playEvents(events);
+        if (result) onResultRef.current(result);
       }
 
+      if (roleRef.current === "owner") onFrameRef.current(world);
       drawFruitSlice(ctx, world, bladeRef.current);
     };
 
@@ -582,11 +526,11 @@ export default function FruitSlice() {
       window.removeEventListener("resize", fit);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [playEvents, syncHud, handleResult]);
+  }, [playEvents, worldRef]);
 
-  const lives = Array.from(
-    { length: MAX_LIVES },
-    (_, index) => (index < hud.lives ? "❤" : "·"),
+  const livesText = Array.from(
+    { length: lives },
+    (_, index) => (index < lives ? "❤" : "·"),
   ).join("");
 
   return (
@@ -602,21 +546,21 @@ export default function FruitSlice() {
         onPointerLeave={handlePointerLeave}
       />
 
-      <div className="hud">
-        <div className="hud-item">
-          <small>FRUIT</small>
-          <span id="hud-score">{hud.score}</span>
-        </div>
+      <div className="hud hud-scores">
+        {scores.map((entry) => (
+          <div className="hud-item" key={entry.id}>
+            <small>{entry.id === myId ? "YOU" : "OPP"}</small>
+            <span>{entry.score}</span>
+          </div>
+        ))}
         <div className="hud-item">
           <small>BEST</small>
-          <span id="hud-best">{best}</span>
+          <span>{best}</span>
         </div>
       </div>
 
       <div className="hud hud-lives">
-        <div className="hud-item hud-lives" id="hud-lives">
-          {lives}
-        </div>
+        <div className="hud-item hud-lives">{livesText}</div>
       </div>
 
       <button
@@ -625,93 +569,13 @@ export default function FruitSlice() {
         title="Toggle sound"
         onClick={(event) => {
           event.currentTarget.blur();
-          toggleMuted();
+          onToggleMute();
         }}
       >
         {muted ? "🔇" : "🔊"}
       </button>
 
-      {phase === "ready" && (
-        <div className="overlay" id="start-overlay">
-          <div className="icon-big">🔪</div>
-          <div className="title">
-            <span>FRUIT SLICE</span>
-            <span className="sub">SWIPE · SLICE · COMBO</span>
-          </div>
-          <div className="tip">
-            Swipe across the fruit to slice it. Miss one and you lose a heart.
-            <br />
-            Slice a <b>bomb</b> and you lose a heart too.
-            <br />
-            Mobile: drag with your finger. Desktop: just move the mouse.
-          </div>
-          <div className="best" id="start-best">
-            {best > 0 ? `Best: ${best}` : "First time!"}
-          </div>
-          <div className="btn-row">
-            <button
-              id="btn-start"
-              className="btn-primary"
-              type="button"
-              onClick={(event) => {
-                event.currentTarget.blur();
-                beginGame();
-              }}
-            >
-              START
-            </button>
-          </div>
-        </div>
-      )}
-
-      {phase === "over" && final && (
-        <div className="overlay" id="over-overlay">
-          <div className="medal" id="medal">
-            {final.medal}
-          </div>
-          <div className="over-title">GAME OVER</div>
-          <div className="over-reason" id="over-reason">
-            {final.reason === "bomb"
-              ? "You sliced a bomb!"
-              : "You let a fruit fall."}
-          </div>
-          <div className="score-final" id="final-score">
-            {final.score}
-          </div>
-          {final.isRecord && (
-            <div className="new-record" id="new-record">
-              🏆 NEW RECORD!
-            </div>
-          )}
-          <div className="best" id="over-best">
-            Best: {final.best}
-          </div>
-          <div className="btn-row">
-            <button
-              id="btn-retry"
-              className="btn-primary"
-              type="button"
-              onClick={(event) => {
-                event.currentTarget.blur();
-                beginGame();
-              }}
-            >
-              PLAY AGAIN
-            </button>
-            <button
-              id="btn-share"
-              className="btn-ghost"
-              type="button"
-              onClick={(event) => {
-                event.currentTarget.blur();
-                void shareScore();
-              }}
-            >
-              {copied ? "Copied!" : "SHARE SCORE"}
-            </button>
-          </div>
-        </div>
-      )}
+      {overlay}
     </div>
   );
 }

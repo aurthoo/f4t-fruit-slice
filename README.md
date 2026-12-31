@@ -1,19 +1,21 @@
 # Fruit Slice - Free4Talk External App
 
-**Fruit Slice** is a React-based fruit slicing game built as an External App for [Free4Talk](https://free4talk.com). Swipe across fruit to slice it, chain combos, and keep clear of bombs. It runs inside an iframe within Free4Talk rooms, communicating through the Free4Talk Integration Protocol.
+**Fruit Slice** is a two-player fruit-slicing game built as an External App for [Free4Talk](https://free4talk.com). Both players share one board: swipe across falling fruit to slice it, chain combos, and keep clear of bombs. Each fruit scores for the player who sliced it, both players share three hearts, and the host starts the round once both are ready. It runs inside an iframe within Free4Talk rooms, communicating through the Free4Talk Integration Protocol.
 
 ## Overview
 
-Fruit Slice is a fast swipe-to-slice game. Drag or move your cursor across fruits as they fall from the top; slice three or more in one combo for a bonus, and avoid the bombs. You have three hearts, and the round ends when all are lost.
+Fruit Slice is a fast swipe-to-slice game for two players on one shared board. Drag or move your cursor across fruit as they fall from the top; slice three or more in one combo for a bonus, and avoid the bombs. Both players share three hearts, and the round ends when all are lost. Each fruit awards one point to the player whose blade sliced it; the highest score wins, with a tie drawn. The host (OWNER) runs the authoritative session and starts when both seated players are ready; other guests are read-only spectators.
 
 - **Swipe slicing** with mouse movement or touch dragging
 - **Combo bonuses** for three or more fruits sliced in one swipe
-- **Bombs** that cost a heart and shake the screen
-- **Three lives** with a game-over overlay, medal, reason, and best score
-- **Best score persistence** and a new-record badge
+- **Bombs** that cost a shared heart and shake the screen
+- **Shared three lives**; any bomb or missed fruit costs the same heart, and zero ends the round
+- **Per-player scores and winner**; each fruit points to the slicer, the highest score wins, and a tie draws
+- **Host-ready lobby**; the host starts only when both seated players are ready
+- **Read-only spectators**; extra guests can watch but cannot slice
+- **Seat latch and pause**; a seated guest leaving pauses the round for the host to end, and a replacement requires a new game
 - **Sound toggle** and automatic muting when the room is minimized
-- **Share score** via the clipboard
-- **Responsive canvas** for desktop and mobile
+- **Local best/mute persistence** and a responsive canvas for desktop and mobile
 
 The app follows the [Free4Talk External App Integration Protocol](https://github.com/daoquangphuong/app-store), communicating with Free4Talk via `window.postMessage` and syncing participant state through the Free4Talk store.
 
@@ -52,10 +54,14 @@ f4t-fruit-slice/
 │   ├── App.tsx               # Root component with Free4Talk integration
 │   ├── App.css               # Layout, canvas, HUD, overlays
 │   ├── main.tsx              # React root rendering
-│   ├── components/FruitSlice.tsx # Fruit Slice canvas, input, loop, HUD, audio
+│   ├── components/FruitSlice.tsx # Canvas, input, loop, HUD, audio (presentational)
+│   ├── components/GameRoom.tsx   # Lobby/playing/over UI, roster, result panel
+│   ├── hooks/useMultiplayerGame.ts # Owner-authoritative session, snapshots, relay
 │   ├── store/free4talkStore.ts # Free4Talk participant and room state
 │   ├── store/gameStore.ts     # Zustand store (best score, mute state)
-│   └── utils/fruitSlice.ts    # Pure game constants, types, and logic
+│   └── utils/
+│       ├── fruitSlice.ts      # Pure game constants, types, physics, scoring
+│       └── multiplayer.ts     # Seats, snapshots, validation, latch/start rules
 ├── public/
 │   ├── free4talk.js          # Free4Talk API library
 │   ├── icon.png              # 48×48 app icon
@@ -91,7 +97,15 @@ Key event listeners in `App.tsx`:
 - `free4talk:ready` - Initialization complete
 - `free4talk:message` - Message from another participant
 
-The pure game logic lives in `src/utils/fruitSlice.ts`; `FruitSlice.tsx` owns only the canvas, rAF loop, input, HUD, overlays, and audio. This keeps the rules testable with `pnpm test`.
+The pure game logic lives in `src/utils/fruitSlice.ts`; the owner-authoritative session lives in `src/hooks/useMultiplayerGame.ts` and `src/utils/multiplayer.ts`; `GameRoom.tsx` owns the lobby/playing/over UI and result panel; `FruitSlice.tsx` is presentational (canvas, input, loop, HUD, audio). This keeps the rules testable with `pnpm test`.
+
+### Two-player session
+
+- The host is the only OWNER; seat 1 is the host, seat 2 is the first guest, and any later guest is a read-only spectator.
+- The host owns the authoritative world and publishes snapshots with a monotonic revision per epoch. Guests send `SWEEP`, `READY`/`UNREADY`, and `RESYNC`; the host validates the sender, applies sweeps, and republishes.
+- The round starts only when both seats are filled and both are ready. A guest leaving mid-game pauses the round (`OPPONENT LEFT`) and keeps the seat; the host can end it. A replacement is seated only after the host ends the round and a new game starts.
+- Snapshots carry `epoch`/`revision`; older ones are ignored, invalid ones trigger a resync, and game-over snapshots may show zero shared lives.
+- Verification is mock-verified with a three-iframe harness (host/guest/spectator): lobby gating, owner/guest score convergence, spectator read-only input, pause/end/reseat, and revision flow. Real Free4Talk developer mode with a second human profile was not available in this environment; that specific check remains for the reviewer.
 
 The game store uses the persist key `fruit-slice-store`. The previous `breakout-store` entry is no longer read; its saved best score and mute state are orphaned because they belong to the previous game.
 
@@ -103,15 +117,29 @@ The game store uses the persist key `fruit-slice-store`. The previous `breakout-
    ```
 2. Open App Store and Add New App
 3. Load your app at `http://localhost:5173/`
-4. Verify:
-   - `free4talk:ready` event received
-   - `free4talk:me` event received with participant ID
-   - `free4talk:participant-list` updated correctly
-   - `free4talk:display-mode` handled (audio mutes when minimized)
-   - START starts play; swipe/drag slices fruit and raises the score
-   - Three or more slices in one swipe add the combo bonus
-   - Missing a fruit or slicing a bomb costs a heart; the third loss shows the game-over overlay
-   - PLAY AGAIN resets; best and mute persist across reload
+4. Verify with two browser profiles (host and guest) plus a third spectator tab:
+   - `free4talk:ready` event received; `free4talk:me` supplies the local identity
+   - Lobby shows both seats and READY/START gating; START stays disabled until both are ready
+   - Both players slice the same board; each fruit raises the slicer's score, and both clients converge
+   - A third participant is read-only and cannot slice
+   - A bomb or missed fruit costs a shared heart; the third loss shows the game-over overlay with both scores, winner/draw, and medal
+   - The seated guest leaving shows OPPONENT LEFT and END ROUND; ending returns to the lobby and reseats the newcomer only for a new game
+   - PLAY AGAIN/rematch starts a fresh round; mute persists and auto-mutes when minimized
+   - No console errors
+
+### Acceptance Criteria
+
+1. Two browser profiles in one Free4Talk room can join a lobby; the host can start only when both seats are filled and both are ready.
+2. Both players slice the same board; each fruit is scored for the slicer, and both clients converge on the same scores and shared lives.
+3. A third participant is read-only and cannot slice or change the board.
+4. If the seated guest leaves, the host sees OPPONENT LEFT and END ROUND; the seat is not reassigned until the host ends the round and a new game starts.
+5. `pnpm lint`, `pnpm build`, and `pnpm test` pass; the pure module covers scoring, shared lives, combos, and results.
+
+### Verification Status
+
+- Mock-verified: three-iframe harness (host/guest/spectator) confirmed lobby gating, owner and guest scoring convergence, spectator read-only input, pause/end/reseat, revision flow, and no resync loop during play.
+- Not run: real Free4Talk developer mode with two human profiles; that environment was not available here. Repeat that check before treating the resubmission as fully verified.
+- Gates: `pnpm lint` 0 errors/0 warnings; `pnpm build` OK; `pnpm test` 43/43 (7 node:test + 36 Vitest).
 
 ## Publishing Requirements
 
@@ -133,7 +161,7 @@ Send email to: `free4talk.help@gmail.com`
 Subject: Request to Publish an External App on Free4Talk
 
 App Name: Fruit Slice
-App Description: A React-based fruit slicing game where you swipe to slice fruit, chain combos, and avoid bombs.
+App Description: A two-player fruit-slicing co-op on one shared board, with per-player scores, shared lives, and a host-ready lobby.
 GitHub Username: your-username
 GitHub Repository: your-repo
 App Path: /

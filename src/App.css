@@ -92,6 +92,117 @@ canvas {
   letter-spacing: 3px;
 }
 
+.hud-scores {
+  align-items: flex-start;
+}
+
+.hud-scores .hud-item:last-child {
+  margin-left: auto;
+}
+
+.roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 340px;
+}
+
+.roster-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: clamp(11px, 3.4cqi, 14px);
+  text-align: left;
+}
+
+.seat-tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  border-radius: 999px;
+  padding: 3px 7px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.seat-1 {
+  background: #e8524a;
+}
+
+.seat-2 {
+  background: #4ec9b0;
+  color: #10302a;
+}
+
+.roster-name {
+  flex: 1;
+  font-weight: 700;
+}
+
+.you-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  background: #ffd76e;
+  color: #5a3e00;
+  border-radius: 999px;
+  padding: 2px 6px;
+}
+
+.ready-tag {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.ready-tag.is-ready {
+  color: #8ef0cf;
+  opacity: 1;
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: 0 5px 0 #a83029;
+}
+
+.btn-primary.is-ready {
+  background: #2f9e6f;
+  box-shadow: 0 5px 0 #1d6b49;
+}
+
+.result-scores {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.result-score {
+  min-width: 118px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 8px 14px;
+}
+
+.result-score span {
+  display: block;
+  font-size: clamp(10px, 3.1cqi, 12px);
+  opacity: 0.75;
+}
+
+.result-score b {
+  font-size: clamp(22px, 8cqi, 30px);
+}
+
+.winner-line {
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #ffd76e;
+}
+
 #mute-btn {
   position: absolute;
   top: 58px;

@@ -1,13 +1,13 @@
 {
   "name": "f4t-fruit-slice",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "node --test tests/free4talkStore.test.mjs tests/responsive-layout.test.mjs && vitest run tests/fruitSlice.test.ts",
+    "test": "node --test tests/free4talkStore.test.mjs tests/responsive-layout.test.mjs && vitest run tests/fruitSlice.test.ts tests/multiplayer.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

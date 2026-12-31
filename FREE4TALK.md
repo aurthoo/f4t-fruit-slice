@@ -25,6 +25,10 @@ Based on the Free4Talk External App Integration Protocol.
 - ✅ Display participant names and avatars via iframes
 - ✅ Handle display mode changes (auto-mute when minimized)
 - ✅ Owner/guest role management
+- ✅ Two-player co-op on one shared board: seat 1 host, seat 2 guest, per-player scores, shared three hearts
+- ✅ Host-ready lobby: the host starts only when both seated players are ready
+- ✅ Read-only spectators for extra guests; they cannot slice
+- ✅ Seat latch/pause when the seated guest leaves; the host can end the round and a replacement requires a new game
 - ✅ TCP and UDP message sending
 
 ### Unsupported / Limited Features
@@ -100,12 +104,16 @@ When `DISPLAY_MODE` is `MINIMIZED`, your app **must mute all audio output**. Fru
 ```
 f4t-fruit-slice/
 ├── src/
-│   ├── App.tsx                # Root component rendering Fruit Slice canvas
+│   ├── App.tsx                # Root: Free4Talk client/events, mute-on-minimize, renders GameRoom
 │   ├── main.tsx               # React root rendering
-│   ├── components/FruitSlice.tsx # Fruit Slice game logic and canvas
+│   ├── components/FruitSlice.tsx # Presentational canvas, input, loop, HUD, audio
+│   ├── components/GameRoom.tsx   # Lobby/playing/over UI, roster, result panel
+│   ├── hooks/useMultiplayerGame.ts # Owner-authoritative session/snapshots/relay
 │   ├── store/free4talkStore.ts # Free4Talk participant and room state
 │   ├── store/gameStore.ts     # Zustand store (best score, mute state)
-│   └── utils/fruitSlice.ts    # Game constants, types, physics
+│   └── utils/
+│       ├── fruitSlice.ts      # Game constants, types, physics, per-player scoring
+│       └── multiplayer.ts     # Seats, snapshots, validation, latch/start rules
 └── vite.config.ts
 ```
 
@@ -113,8 +121,16 @@ f4t-fruit-slice/
 
 - `index.html` loads the client with `<script src="/free4talk.js"></script>`
 - `public/free4talk.js` provides `window.Free4Talk()` and dispatches the `free4talk:*` CustomEvents
-- `App.tsx` registers those listeners, calls `sendReady()`, and syncs the local best score into the Free4Talk store
+- `App.tsx` registers those listeners, calls `sendReady()`, and passes a stable `sendTcp` to `GameRoom`; the local best/mute stay in the game store
 - There is no separate `main.js` or `window.antFree4Talk` wrapper in this app
+
+### Multiplayer session
+
+- Seat 1 is the OWNER/host, seat 2 is the first GUEST, and any later guest is an app-level spectator.
+- The host owns the authoritative world and publishes snapshots with a monotonic revision per epoch; guests send `SWEEP`/`READY`/`UNREADY`/`RESYNC` and apply only newer valid snapshots.
+- The round starts only when both seats are filled and both are ready. A seated guest leaving pauses the round (`OPPONENT LEFT`) and keeps the seat; the host can end it. A replacement is seated only after the host ends the round and a new game starts.
+- Invalid or stale snapshots trigger a resync; game-over snapshots may show zero shared lives.
+- Verification is mock-verified with a three-iframe harness (host/guest/spectator). Real Free4Talk developer mode with two human profiles was not available in this environment.
 
 ## Testing Locally
 
@@ -171,7 +187,7 @@ Send email to: `free4talk.help@gmail.com`
 Subject: Request to Publish an External App on Free4Talk
 
 App Name: Fruit Slice
-App Description: A React-based fruit slicing game where you swipe to slice fruit, chain combos, and avoid bombs.
+App Description: A two-player fruit-slicing co-op on one shared board, with per-player scores, shared lives, and a host-ready lobby.
 GitHub Username: your-username
 GitHub Repository: your-repo
 App Path: /

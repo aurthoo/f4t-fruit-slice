@@ -1,187 +1,90 @@
-# Breakout - Agents Documentation
+# Fruit Slice - Agents Documentation
 
-This document provides guidelines and instructions for agents working on the Breakout Free4Talk External App project.
-
-## Project Overview
-
-Breakout is a React + TypeScript + Vite-based brick breaker arcade game that runs as an External App within Free4Talk rooms. A paddle deflects a ball to destroy brick walls; the game has three lives and endless levels.
+React + TypeScript + Vite fruit-slicing game running as a Free4Talk External App. Two players share one board: both blades slice the same falling fruit, each point goes to the player who sliced it, and both share three hearts. The host (OWNER) is authoritative; guests send sweeps and receive snapshots; extra guests are app-level spectators.
 
 ## Development Commands
 
-| Command        | Description                                       |
-| -------------- | ------------------------------------------------- |
-| `pnpm dev`     | Start development server at http://localhost:5173 |
-| `pnpm build`   | Build production bundle (`tsc -b && vite build`)  |
-| `pnpm preview` | Preview production build                          |
-| `pnpm lint`    | Run ESLint                                        |
-| `pnpm test`    | Unit tests (Node test runner + Vitest)            |
+| Command        | Description                                      |
+| -------------- | ------------------------------------------------ |
+| `pnpm dev`     | Dev server at http://localhost:5173               |
+| `pnpm build`   | Production build (`tsc -b && vite build`)         |
+| `pnpm preview` | Preview the production build                     |
+| `pnpm lint`    | ESLint                                           |
+| `pnpm test`    | Node test runner (stores/layout) + Vitest (logic) |
 
-## Code Style Guidelines
+Current version: 1.2.0. Build output is in `dist/` (gitignored).
 
-### TypeScript
+## Code Style
 
-- Use TypeScript with strict mode enabled
-- `tsconfig.json` includes `noUnusedLocals`, `noUnusedParameters`, `erasableSyntaxOnly`
-- Import extensions are allowed (`allowImportingTsExtensions: true`)
-- Use `global.d.ts` for global type declarations
+- TypeScript strict; `noUnusedLocals`, `noUnusedParameters`, `erasableSyntaxOnly`.
+- Functional components/hooks; `useRef` for DOM/mutable session values; `useEffect` for side effects.
+- Pure game/session modules must not import React, DOM, audio, or the Free4Talk client.
+- Import extensions are allowed (`allowImportingTsExtensions`); use `global.d.ts` for globals.
 
-### React Components
+## Architecture
 
-- Functional components with hooks
-- Use `useEffect` for side effects
-- Use `useRef` for DOM references and mutable values
-- Components should be pure where possible
-- Export default for component usage
+### Pure game logic: `src/utils/fruitSlice.ts`
 
-### Game Store (Zustand)
+No DOM/audio/React. Canvas is 480x640; the play area, paddle/ball sizes, fruit kinds, and row colors are constants.
 
-- Store located at `src/store/gameStore.ts`
-- Uses `persist` middleware with name `breakout-store`
-- State: `best` (number, all-time high score in points), `muted` (boolean)
-- Actions: `setBest`, `setMuted`, `toggleMuted`
-- The persisted `best` is a score in points. The old Ant Jump store (`antjump-store`, heights in pixels) is not read; its saved value is orphaned.
+- Types: `GamePhase` (`ready` | `playing` | `over`), `DeadReason` (`bomb` | `miss`), `PlayerScore { id, score }`, `GameResult { scores, winnerId, reason, medal }`, `FruitSliceWorld`.
+- World: `players` (per-player scores), shared `lives` (1-3, 0 only when over), items/halves/sparks/floats, `deadReason`, `winnerId`, `comboOwner`, `slicedInSwipe`, `comboT`, `shake`, `spawnT`, `waveN`.
+- `createWorld()`, `startGame(world, playerIds)` resets scores/lives/items and assigns the player list.
+- `bladeSweep(world, x1, y1, x2, y2, slicerId)` applies a blade segment, awards the slice to `slicerId`, keeps per-owner combos, and returns `{ events, result }`. A bomb decrements the shared life and clears the combo; the round ends at 0 lives.
+- `update(world, dt)` spawns/integrates physics, handles misses, pays out expired combos to `comboOwner`, and decays shake. `dt` is 60fps frames capped at 2.5.
+- `finishWorld` sets phase `over`, `deadReason`, and `winnerId` (null on a tie or no score). `buildResult`/`getResult` derive scores, winner, reason, and medal (👑 >=50, 🥇 >=30, 🥉 else, 🤝 tie/no-score).
+- Difficulty uses the combined score. A round is co-op on one board; there is no second game mode.
 
-### Free4Talk Store (Zustand)
+### Session protocol: `src/utils/multiplayer.ts`
 
-- Store located at `src/store/free4talkStore.ts`
-- In-memory shared state: `me`, `participantList`, `participantScores`, `displayMode`, `isReady`, and `myBestScore` (local player's best score in points)
-- Actions: `setMe`, `setParticipantList`, `setParticipantScore`, `setMyBestScore`, `setDisplayMode`, `setReady`
-- The Free4Talk client stays outside the store and is cached in `App.tsx` with a ref
+- Types: `Seat` (0 spectator, 1 owner, 2 guest), `SeatPlayer { id, role, seat, ready, present }`, `SessionSnapshot { epoch, revision, phase, reason, players, world }`, `ClientMessage` (`READY`/`UNREADY`/`SWEEP`/`RESYNC`), `ServerMessage` (`STATE`/`ERROR`).
+- `resolveSeats(me, remote)`: synthesize the local participant from `ME` (never wait for self in `PARTICIPANT_LIST`); seat 1 = owner, seat 2 = first guest, everyone else seat 0. Assumes exactly one OWNER; conflict if multiple.
+- `buildLatchedPlayers(...)`: mid-game, keep the seated guest in seat 2; a newcomer becomes seat 0, and a departed seated guest stays seat 2 with `present: false` (paused, no reseat).
+- `canStart`, `startBlockReason`, `isNewerSnapshot`, and `validateSnapshot` (shape/ranges; a snapshot with `phase: over` may have 0 lives, while playing/ready requires 1-3).
+- The owner publishes full snapshots with a monotonic `revision` per `epoch`; guests reject older epochs/revisions and request `RESYNC` on invalid snapshots.
 
-### Game Logic
+### Session hook: `src/hooks/useMultiplayerGame.ts`
 
-- Pure module: `src/utils/breakout.ts` (no DOM, no audio, no React)
-- Constants: canvas 480×640, play area, paddle/ball sizes, brick grid, row colors
-- Types: `GamePhase`, `Brick`, `Particle`, `TrailPoint`, `Paddle`, `Ball`, `BreakoutWorld`, `BreakoutEvent`, `GameResult`, `InputState`
-- Functions: `baseSpeed`, `rowCount`, `medalFor`, `buildBricks`, `createWorld`, `startWorld`, `prepareServe`, `launch`, `nextLevel`, `finishGame`, `step`
-- `step(world, dt, input)` mutates the world and returns `{ events, result }`. `dt` is in 60fps frames (capped at 2.5); events drive sound effects, and `result` carries the game-over payload
-- `Game.tsx` owns the canvas, DPR scaling, rAF loop, pointer/keyboard input, HUD/overlays, and Web Audio
+Owner-authoritative. Owns the world ref, epoch/revision/phase/reason/players, and scores/lives.
 
-## Project Structure
+- Owner: applies guest `SWEEP` only when the sender is seat 2 and the round is playing; publishes snapshots (~20 Hz) and on lobby/start/pause/over; handles `READY`/`UNREADY`/`RESYNC`.
+- Guest/spectator: never mutates the authoritative world; applies only newer valid snapshots; sends `SWEEP` to the owner when seated and playing; requests resync on invalid/stale data.
+- Seat latch: `seatedGuestRef` is set when a round starts and cleared on `endRound`. Mid-game roster changes keep the seat and pause (`OPPONENT LEFT`) when the seated guest leaves; a replacement is seated only after the host ends the round and a new game starts.
+- `beginRound`/`rematch` start a fresh world with both seated ids; `endRound` returns to the lobby, clears the latch, and reseats the first guest for a new game.
+- Publishes on every state change and at a fixed cadence; keeps the rAF loop in the component, not the hook, to avoid loop restarts.
 
-```
-f4t-breakout/
-├── src/
-│   ├── App.tsx               # Root with Free4Talk integration and mute-on-minimize
-│   ├── App.css               # Layout, canvas, HUD, overlays
-│   ├── main.tsx              # React root
-│   ├── components/
-│   │   └── Game.tsx          # Breakout canvas component (input, loop, HUD, audio)
-│   ├── store/
-│   │   ├── free4talkStore.ts # Free4Talk participant and room state
-│   │   └── gameStore.ts      # Best score and mute state (persisted)
-│   └── utils/
-│       └── breakout.ts       # Pure game logic, constants, types
-├── public/
-│   ├── free4talk.js          # Free4Talk API client
-│   ├── icon.png              # 48×48 app icon
-│   └── favicon.svg
-├── tests/
-│   ├── breakout.test.ts      # Pure logic tests (Vitest)
-│   ├── free4talkStore.test.mjs
-│   └── responsive-layout.test.mjs
-├── vite.config.ts
-├── eslint.config.js
-├── tsconfig*.json
-└── package.json
-```
+### UI: `src/components/GameRoom.tsx` and `FruitSlice.tsx`
 
-## Free4Talk Integration Guidelines
+- `GameRoom.tsx` owns the session view, roster/ready/start/rematch/end-round controls, lobby/paused/over overlays, HUD scores/shared lives, and the result panel. It reads `useMultiplayerGame` and the Free4Talk/game stores.
+- `FruitSlice.tsx` is presentational: canvas, DPR scaling, rAF loop, pointer input (only when `canSlice`), blade trail, audio events, and the HUD/mute button. It receives `worldRef`, `role`, `canSlice`, `onSweep`, `onFrame`, `onResult`, scores/lives, and render props. The owner loops/steps; guests/spectators draw the snapshot.
+- `App.tsx` owns the Free4Talk client ref, `ME`/`PARTICIPANT_LIST`/`DISPLAY_MODE`/`READY` listeners, mute-on-minimize, and passes a stable `sendTcp` to `GameRoom`.
 
-### Initialization
+### Stores
 
-```typescript
-const free4Talk = window.Free4Talk();
-// After setting up event listeners:
-free4Talk.sendReady();
-```
+- `src/store/gameStore.ts`: persist key `fruit-slice-store`; `best` (local player's best points) and `muted`. The old `breakout-store`/`antjump-store` entries are orphaned and not read.
+- `src/store/free4talkStore.ts`: in-memory `me`, `participantList` (remote only), `displayMode`, `isReady`, `myBestScore`. The Free4Talk client is cached in `App.tsx` with a ref.
 
-### Event Handling
+## Free4Talk Integration Rules (binding)
 
-Listen for these CustomEvents on `window`:
-
-| Event                        | Detail                                    | Description                      |
-| ---------------------------- | ----------------------------------------- | -------------------------------- |
-| `free4talk:me`               | `{ from, data: { id, role } }`            | Current participant info         |
-| `free4talk:participant-list` | `{ from, data: [{ id, role }] }`          | Updated participant list         |
-| `free4talk:display-mode`     | `{ from, data: 'NORMAL' \| 'MINIMIZED' }` | Display mode change              |
-| `free4talk:ready`            | `{ from, data }`                          | Initialization complete          |
-| `free4talk:message`        | `{ from, data: string }`                  | Message from another participant |
-
-### Display Mode Handling
-
-When display mode is `MINIMIZED`, the app must be silent. `App.tsx` stores the mode and mutes the game audio; it does not auto-unmute on return to `NORMAL` so a user's explicit mute is respected.
-
-### App Shell
-
-- Free4Talk handshake, event store, best-score sync, responsive canvas sizing, footer, and share button stay outside the game logic
-- `App.tsx` owns the Free4Talk client ref and event listeners; `Game.tsx` owns only the game
+- Static GitHub Pages app only; no app server/database/login/shared-state service. State moves only through messages; `localStorage`/IndexedDB must not be authority.
+- Send `READY` once after listeners are attached; process repeated/out-of-order `ME`, `PARTICIPANT_LIST`, `DISPLAY_MODE`. Never gate readiness/start on self appearing in `PARTICIPANT_LIST`; synthesize self from `ME`.
+- TCP for game/control messages; `to` is one id or ids joined by `|`. Trust the envelope `from`, never a sender id in the payload. The platform knows only `OWNER`/`GUEST`; extra guests are app-level spectators. Assume exactly one OWNER; no ownership election/takeover. A same-id return can reclaim a seat; a new id never inherits a seat mid-game. A new participant never fills an empty seat mid-game; pause and require a new game for a replacement.
+- Messages used here: guest→host `{ type: "SWEEP", x1, y1, x2, y2 }`, `{ type: "READY" }`, `{ type: "UNREADY" }`, `{ type: "RESYNC" }`; host→all `{ type: "STATE", snapshot }` and `{ type: "ERROR", reason }`.
+- `MINIMIZED` must be silent; the app does not auto-unmute on return to `NORMAL`.
 
 ## Testing
 
-### Unit Tests
-
-- `pnpm test` runs the Node test runner for stores/layout and Vitest for the pure Breakout logic
-- Logic tests cover board setup, serve/launch, paddle and brick collisions, scoring, lost lives, game over/best, and level advancement
-
-### Local Testing
-
-1. Open Free4Talk with developer mode:
-   ```
-   https://www.free4talk.com/room/abcde?app-store-dev=true
-   ```
-2. Load app at `http://localhost:5173/`
-3. Verify all Free4Talk events fire correctly
-
-### Manual Checklist
-
-- [ ] `free4talk:ready` event received
-- [ ] `free4talk:me` event received with participant ID
-- [ ] `free4talk:participant-list` updated correctly
-- [ ] `free4talk:display-mode` handled (audio mutes when minimized)
-- [ ] START launches the ball; mouse/touch/arrow keys move the paddle
-- [ ] Score increases as bricks break; level increments when the board clears
-- [ ] Dropping the ball costs a life; the third life shows the game-over overlay with medal, score, new-record badge, and best
-- [ ] PLAY AGAIN resets the board; SHARE SCORE copies the score
-- [ ] Mute toggles and persists; best persists across reload
-- [ ] No console errors
+- `pnpm test`: 7 `node:test` tests (stores/layout) + 36 Vitest tests (fruit scoring/lives/combos/results, seats/latch/validation/start gating) = 43 passing.
+- `pnpm lint` and `pnpm build` must be clean before claiming a change.
+- Mock harness: three iframes (host/guest/spectator) under a local mock parent, relaying TCP envelopes. It verifies lobby gating, owner/guest scoring convergence, spectator read-only input, pause/end/reseat, and revision/snapshot flow. It does not replace real Free4Talk developer mode with a second human profile; label such runs mock-verified and state the limit.
+- Real-dev-mode check: two browser profiles in one Free4Talk room (`?app-store-dev=true`), host/guest ready/start, both slices on one board, third participant read-only, host leave -> pause/end, reload/resync.
 
 ## Publishing
 
-### Required Files
-
-- `index.html` must exist at the app root
-- `icon.png` (48×48px) must exist in `public/`
-
-### Hosting
-
-- Public GitHub repository
-- GitHub Pages enabled
-- App accessible via `https://username.github.io/repo/path/`
-
-### Publish Request
-
-Send email to `free4talk.help@gmail.com` with:
-
-```
-Subject: Request to Publish an External App on Free4Talk
-
-App Name: Breakout
-App Description: A React-based brick breaker where a paddle smashes bricks through endless levels.
-GitHub Username: your-username
-GitHub Repository: your-repo
-App Path: /
-Contact Email: developer@example.com
-```
-
-### Content Policy
-
-- ✅ Free and non-commercial
-- ✅ No advertisements or monetization
-- ✅ No personal information collection
-- ✅ Follow Integration Protocol
-- ✅ No negative performance impact
+- Keep the repo public and GitHub Pages enabled; do not rename/move the app path; keep `index.html` and 48x48 `public/icon.png`.
+- v1.2.0 description: a two-player fruit-slicing co-op on one shared board, with per-player scores, shared lives, host-ready lobby, and read-only spectators.
+- Email `free4talk.help@gmail.com` with the standard subject and fields; note the multiplayer fix and that verification was mock-verified unless real dev mode was run. Keep the contact email current.
 
 ## License
 
-MIT License - feel free to use this code for your own Free4Talk External App.
+MIT.
