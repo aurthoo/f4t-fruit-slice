@@ -91,7 +91,7 @@ function App() {
       <main>
         <GameRoom sendTcp={sendTcp} />
       </main>
-      <div className="footer">Made by Aurtho · v1.2.1</div>
+      <div className="footer">Made by Aurtho · v1.2.2</div>
     </>
   );
 }

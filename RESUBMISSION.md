@@ -18,4 +18,4 @@ Suggested review steps: open the app as the host and in a second profile in the 
 
 Verification: the local three-iframe mock parent (host/guest/spectator) confirmed lobby gating, owner and guest score convergence, spectator read-only input, pause/end/reseat, and revision flow. Real Free4Talk developer mode with two human profiles has not been run for this revision. `pnpm lint` and `pnpm build` pass; `pnpm test` passes 52 tests (7 `node:test` + 45 Vitest). This is a static GitHub Pages build with no app server, accounts, or personal-data collection.
 
-Version: 1.2.1
+Version: 1.2.2
