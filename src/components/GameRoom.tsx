@@ -50,15 +50,15 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
             {player.seat === 0 ? "SPEC" : `S${player.seat}`}
           </span>
           <span className="roster-name">
-            {player.id === myId ? "You" : player.role === "OWNER" ? "Host" : "Opponent"}
+            {player.id === myId
+              ? "You"
+              : player.role === "OWNER"
+                ? "Host"
+                : "Opponent"}
           </span>
           {player.id === myId && <span className="you-badge">YOU</span>}
           <span className={`ready-tag ${player.ready ? "is-ready" : ""}`}>
-            {!player.present
-              ? "Left"
-              : player.ready
-                ? "Ready"
-                : "Waiting"}
+            {!player.present ? "Left" : player.ready ? "Ready" : "Waiting"}
           </span>
         </div>
       ))}
@@ -89,8 +89,8 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
         </div>
         <div className="tip">
           Swipe across the fruit on the shared board. Both players share three
-          hearts; each fruit is worth a point to the player who slices it.
-          Avoid the bombs.
+          hearts; each fruit is worth a point to the player who slices it. Avoid
+          the bombs.
         </div>
         {roster}
         {game.role === "spectator" ? (
@@ -108,12 +108,11 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
             >
               {myReady ? "UNREADY" : "READY"}
             </button>
-            {isOwner && (
+            {isOwner && game.canStart && (
               <button
                 id="btn-start"
                 className="btn-ghost"
                 type="button"
-                disabled={!game.canStart}
                 onClick={(event) => {
                   event.currentTarget.blur();
                   game.start();
@@ -138,7 +137,9 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
       <div className="overlay" id="paused-overlay">
         <div className="icon-big">🚪</div>
         <div className="title">
-          <span>{game.reason === "host-left" ? "HOST LEFT" : "OPPONENT LEFT"}</span>
+          <span>
+            {game.reason === "host-left" ? "HOST LEFT" : "OPPONENT LEFT"}
+          </span>
         </div>
         <div className="tip">
           The round is paused. The host can end it and return to the lobby.
