@@ -44,15 +44,17 @@ function App() {
     };
 
     const onParticipantList = (event: Event) => {
-      const { from, data: participantList } = (event as Free4TalkEvent<Free4TalkParticipant[]>)
-        .detail;
+      const { from, data: participantList } = (
+        event as Free4TalkEvent<Free4TalkParticipant[]>
+      ).detail;
       useFree4TalkStore.getState().setParticipantList(participantList);
       console.info("FROM", from, "participantList", participantList);
     };
 
     const onDisplayMode = (event: Event) => {
-      const { from, data: displayMode } = (event as Free4TalkEvent<Free4TalkDisplayMode>)
-        .detail;
+      const { from, data: displayMode } = (
+        event as Free4TalkEvent<Free4TalkDisplayMode>
+      ).detail;
       useFree4TalkStore.getState().setDisplayMode(displayMode);
       console.info("FROM", from, "display-mode", displayMode);
     };
@@ -80,19 +82,16 @@ function App() {
     };
   }, []);
 
-  const sendTcp = useCallback(
-    (to: string | string[], data: unknown) => {
-      free4TalkRef.current?.sendTcpMessage(to, data);
-    },
-    [],
-  );
+  const sendTcp = useCallback((to: string | string[], data: unknown) => {
+    free4TalkRef.current?.sendTcpMessage(to, data);
+  }, []);
 
   return (
     <>
       <main>
         <GameRoom sendTcp={sendTcp} />
       </main>
-      <div className="footer">Made by Aurtho · v1.2.0</div>
+      <div className="footer">Made by Aurtho · v1.2.1</div>
     </>
   );
 }
