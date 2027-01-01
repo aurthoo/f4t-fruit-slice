@@ -7,6 +7,10 @@ const gameComponent = readFileSync(
   new URL("../src/components/FruitSlice.tsx", import.meta.url),
   "utf8",
 );
+const fruitLogic = readFileSync(
+  new URL("../src/utils/fruitSlice.ts", import.meta.url),
+  "utf8",
+);
 
 const rule = (selector) => {
   const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -30,9 +34,12 @@ test("scales overlay layout with the rendered game canvas", () => {
 test("uses the fruit slice canvas aspect ratio in the layout rules", () => {
   const wrap = rule(".wrap");
   assert.ok(
-    wrap.includes("max(200px, calc((100svh - 190px) * 0.75))"),
+    wrap.includes("max(200px, calc((100svh - 96px) * 0.75))"),
     "Expected the fruit slice responsive wrap width",
   );
-  assert.ok(wrap.includes("calc((100vh - 190px) * 0.75)"));
+  assert.ok(wrap.includes("calc((100vh - 96px) * 0.75)"));
+  assert.match(wrap, /width:\s*min\(480px,\s*100%,/);
+  assert.match(fruitLogic, /export const W = 480;/);
+  assert.match(fruitLogic, /export const H = 640;/);
   assert.doesNotMatch(gameComponent, /width: "min\(520px/);
 });
