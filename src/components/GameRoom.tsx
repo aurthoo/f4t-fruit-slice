@@ -97,17 +97,6 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
           <div className="best">Spectator — waiting for a game to start.</div>
         ) : (
           <div className="btn-row">
-            <button
-              id="btn-ready"
-              className={myReady ? "btn-primary is-ready" : "btn-primary"}
-              type="button"
-              onClick={(event) => {
-                event.currentTarget.blur();
-                game.toggleReady();
-              }}
-            >
-              {myReady ? "UNREADY" : "READY"}
-            </button>
             {isOwner && game.canStart && (
               <button
                 id="btn-start"
@@ -121,6 +110,17 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
                 START
               </button>
             )}
+            <button
+              id="btn-ready"
+              className={myReady ? "btn-primary is-ready" : "btn-primary"}
+              type="button"
+              onClick={(event) => {
+                event.currentTarget.blur();
+                game.toggleReady();
+              }}
+            >
+              {myReady ? "UNREADY" : "READY"}
+            </button>
           </div>
         )}
         <div className="best">
