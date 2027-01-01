@@ -4,10 +4,14 @@ window.Free4Talk = function Free4Talk() {
     }
 
     const isDEV = window.location.href.indexOf('http://localhost:3456/') === 0;
-
-    const PARENT_ORIGIN = isDEV
-        ? 'http://localhost:6969'
-        : 'https://www.free4talk.com';
+    const configuredParentOrigin =
+        window.__FREE4TALK_PARENT_ORIGIN ??
+        new URLSearchParams(window.location.search).get('parentOrigin');
+    const PARENT_ORIGIN = configuredParentOrigin
+        ? configuredParentOrigin
+        : isDEV
+          ? 'http://localhost:6969'
+          : 'https://www.free4talk.com';
 
     const COMMAND = {
         ME: 'ME',

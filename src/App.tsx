@@ -86,12 +86,16 @@ function App() {
     free4TalkRef.current?.sendTcpMessage(to, data);
   }, []);
 
+  const sendUdp = useCallback((to: string | string[], data: unknown) => {
+    free4TalkRef.current?.sendUdpMessage(to, data);
+  }, []);
+
   return (
     <>
       <main>
-        <GameRoom sendTcp={sendTcp} />
+        <GameRoom sendTcp={sendTcp} sendUdp={sendUdp} />
       </main>
-      <div className="footer">Made by Aurtho · v1.2.2</div>
+      <div className="footer">Made by Aurtho · v1.3.0</div>
     </>
   );
 }

@@ -1,6 +1,7 @@
-export const W = 480;
-export const H = 640;
-export const GRAVITY = 0.32;
+export const W = 600;
+export const H = 800;
+const SCALE = 1.25;
+export const GRAVITY = 0.32 * SCALE;
 export const MAX_LIVES = 3;
 export const COMBO_WINDOW = 26;
 export const COMBO_MIN = 3;
@@ -178,8 +179,8 @@ function cutFruit(world: FruitSliceWorld, item: FruitItem, nx: number, ny: numbe
       y: item.y,
       r: item.r,
       kind: item.kind,
-      vx: item.vx * 0.6 + px * side * 2.3,
-      vy: item.vy * 0.5 - 1.4 + py * side * 2.3,
+      vx: item.vx * 0.6 + px * side * 2.3 * SCALE,
+      vy: item.vy * 0.5 - 1.4 * SCALE + py * side * 2.3 * SCALE,
       rot: Math.atan2(py * side, px * side),
       vr: side * 0.05,
       life: 1,
@@ -198,7 +199,7 @@ function cutFruit(world: FruitSliceWorld, item: FruitItem, nx: number, ny: numbe
 function explodeBomb(world: FruitSliceWorld, x: number, y: number): void {
   for (let i = 0; i < 22; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const speed = 1.5 + Math.random() * 5;
+    const speed = (1.5 + Math.random() * 5) * SCALE;
     world.sparks.push({
       x,
       y,
@@ -286,7 +287,7 @@ export function bladeSweep(
     if (item.bomb) {
       explodeBomb(world, item.x, item.y);
       world.lives -= 1;
-      world.shake = 20;
+      world.shake = 20 * SCALE;
       world.comboOwner = null;
       world.slicedInSwipe = 0;
       events.push({ type: "boom" });
@@ -324,14 +325,16 @@ function difficulty(world: FruitSliceWorld): number {
 function spawnOne(world: FruitSliceWorld, forceFruit: boolean): void {
   const diff = difficulty(world);
   const bomb = !forceFruit && Math.random() < diff * 0.24;
-  const r = bomb ? 25 : 23 + Math.random() * 8;
-  const x = 74 + Math.random() * (W - 148);
-  const vy = -(16.5 + Math.random() * 3.6);
-  const vx = (W / 2 - x) * 0.0075 + (Math.random() - 0.5) * 1.7;
+  const r = bomb ? 25 * SCALE : 23 * SCALE + Math.random() * 8 * SCALE;
+  const x = 74 * SCALE + Math.random() * (W - 148 * SCALE);
+  const vy = -(16.5 * SCALE + Math.random() * 3.6 * SCALE);
+  const vx =
+    (W / 2 - x) * 0.0075 * SCALE +
+    (Math.random() - 0.5) * 1.7 * SCALE;
 
   world.items.push({
     x,
-    y: H + 48,
+    y: H + 48 * SCALE,
     vx,
     vy,
     r,
@@ -377,7 +380,7 @@ export function update(
     item.y += item.vy * dt;
     item.rot += item.vr * dt;
 
-    if (item.y - item.r > H + 70 && item.vy > 0) {
+    if (item.y - item.r > H + 70 * SCALE && item.vy > 0) {
       world.items.splice(i, 1);
       if (item.bomb) continue;
 
@@ -400,7 +403,7 @@ export function update(
     half.rot += half.vr * dt;
     half.life -= dt * 0.012;
 
-    if (half.life <= 0 || half.y - half.r > H + 80) {
+    if (half.life <= 0 || half.y - half.r > H + 80 * SCALE) {
       world.halves.splice(i, 1);
     }
   }
@@ -417,7 +420,7 @@ export function update(
 
   for (let i = world.floats.length - 1; i >= 0; i--) {
     const floater = world.floats[i];
-    floater.y -= 1.1 * dt;
+    floater.y -= 1.1 * SCALE * dt;
     floater.life -= dt * 0.028;
 
     if (floater.life <= 0) world.floats.splice(i, 1);

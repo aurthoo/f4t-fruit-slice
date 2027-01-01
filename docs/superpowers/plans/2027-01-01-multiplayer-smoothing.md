@@ -1,5 +1,7 @@
 # Multiplayer Smoothing and Rendering Implementation Plan
 
+> Superseded for transport and board size by `2027-01-01-multiplayer-performance-and-board-size.md`. Guest interpolation and canvas caching from this plan remain in place; the 20 Hz TCP-only cadence and 480x640 constraint no longer apply.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Smooth guest-visible game motion and reduce repeated canvas rendering cost without changing owner authority or the TCP protocol.

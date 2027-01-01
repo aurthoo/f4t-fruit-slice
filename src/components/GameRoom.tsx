@@ -7,9 +7,10 @@ import { useFree4TalkStore } from "../store/free4talkStore";
 
 interface GameRoomProps {
   sendTcp: (to: string | string[], data: unknown) => void;
+  sendUdp: (to: string | string[], data: unknown) => void;
 }
 
-export default function GameRoom({ sendTcp }: GameRoomProps) {
+export default function GameRoom({ sendTcp, sendUdp }: GameRoomProps) {
   const me = useFree4TalkStore((state) => state.me);
   const remote = useFree4TalkStore((state) => state.participantList);
   const best = useGameStore((state) => state.best);
@@ -17,7 +18,7 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
   const setBest = useGameStore((state) => state.setBest);
   const toggleMuted = useGameStore((state) => state.toggleMuted);
 
-  const game = useMultiplayerGame({ sendTcp, me, remote });
+  const game = useMultiplayerGame({ sendTcp, sendUdp, me, remote });
   const myId = me?.id ?? null;
   const isOwner = me?.role === "OWNER";
   const myPlayer = game.players.find((player) => player.id === myId);

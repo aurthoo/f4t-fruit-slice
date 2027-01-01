@@ -180,7 +180,7 @@ function createLayer(width: number, height: number, scale: number) {
 
 function createRenderCache(scale: number): RenderCache | null {
   const background = createLayer(W + 80, H + 80, scale);
-  const spriteSize = 128;
+  const spriteSize = 192;
   const bombLayer = createLayer(spriteSize, spriteSize, scale);
   if (!background || !bombLayer) return null;
 
@@ -207,12 +207,12 @@ function createRenderCache(scale: number): RenderCache | null {
   const fruitSprites = KINDS.map((_, kind) => {
     const layer = createLayer(spriteSize, spriteSize, scale);
     if (!layer) return null;
-    drawFruitBody(layer.ctx, 64, 64, 32, kind, 0, false);
+    drawFruitBody(layer.ctx, 96, 96, 48, kind, 0, false);
     return layer.canvas;
   });
   if (fruitSprites.some((sprite) => sprite === null)) return null;
 
-  drawBomb(bombLayer.ctx, 64, 64, 32, false);
+  drawBomb(bombLayer.ctx, 96, 96, 48, false);
   return {
     scale,
     background: background.canvas,

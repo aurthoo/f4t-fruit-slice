@@ -131,7 +131,7 @@ describe("misses and game over", () => {
   test("a fruit that falls off screen costs a shared life and stays playing", () => {
     const world = createWorld();
     startTwoPlayers(world);
-    addFruit(world, { y: H + 10, vy: 100 });
+    addFruit(world, { y: H + 200, vy: 100 });
 
     const { events, result } = update(world, 1);
 
@@ -147,7 +147,7 @@ describe("misses and game over", () => {
     world.players[0].score = 10;
     world.players[1].score = 5;
     world.lives = 1;
-    addFruit(world, { y: H + 10, vy: 100 });
+    addFruit(world, { y: H + 200, vy: 100 });
 
     const { result } = update(world, 1);
 

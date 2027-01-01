@@ -16,6 +16,8 @@ Fruit Slice is a fast swipe-to-slice game for two players on one shared board. D
 - **Seat latch and pause**; a seated guest leaving pauses the round for the host to end, and a replacement requires a new game
 - **Sound toggle** and automatic muting when the room is minimized
 - **Local best/mute persistence** and a responsive canvas for desktop and mobile
+- **Smooth multiplayer**: the owner streams UDP snapshots at ~60 Hz with a 5 Hz TCP fallback and immediate TCP snapshots on scored/changed state; guests interpolate a bounded 12-snapshot buffer at a 32 ms render delay
+- **Larger board**: 600x800 logical canvas (25% larger linear dimensions, with fruit sizes and physics scaled to match), still responsive to phone widths
 
 The app follows the [Free4Talk External App Integration Protocol](https://github.com/daoquangphuong/app-store), communicating with Free4Talk via `window.postMessage` and syncing participant state through the Free4Talk store.
 
@@ -60,14 +62,24 @@ f4t-fruit-slice/
 │   ├── store/free4talkStore.ts # Free4Talk participant and room state
 │   ├── store/gameStore.ts     # Zustand store (best score, mute state)
 │   └── utils/
-│       ├── fruitSlice.ts      # Pure game constants, types, physics, scoring
-│       └── multiplayer.ts     # Seats, snapshots, validation, latch/start rules
+│       ├── fruitSlice.ts            # Pure game constants, types, physics, scoring
+│       ├── multiplayer.ts           # Seats, snapshots, validation, latch/start rules
+│       ├── snapshotInterpolation.ts # Guest render interpolation
+│       ├── snapshotBuffer.ts        # Bounded 12-snapshot ring / 32 ms sampling
+│       ├── bladeTrail.ts            # Blade trail expiry
+│       └── canvasScale.ts           # DPR cap helper
 ├── public/
 │   ├── free4talk.js          # Free4Talk API library
 │   ├── icon.png              # 48×48 app icon
 │   └── favicon.svg
+├── harness.html              # Two-iframe network/perf harness (dev)
 ├── tests/
-│   ├── fruitSlice.test.ts    # Pure logic tests
+│   ├── fruitSlice.test.ts             # Pure logic tests
+│   ├── multiplayer.test.ts            # Seats/validation/start rules
+│   ├── snapshotInterpolation.test.ts  # Interpolation behavior
+│   ├── snapshotBuffer.test.ts         # Ring buffer/render delay
+│   ├── bladeTrail.test.ts             # Blade trail expiry
+│   ├── canvasScale.test.ts            # DPR cap
 │   ├── free4talkStore.test.mjs
 │   └── responsive-layout.test.mjs
 ├── vite.config.ts            # Vite configuration
@@ -102,10 +114,10 @@ The pure game logic lives in `src/utils/fruitSlice.ts`; the owner-authoritative 
 ### Two-player session
 
 - The host is the only OWNER; seat 1 is the host, seat 2 is the first guest, and any later guest is a read-only spectator.
-- The host owns the authoritative world and publishes snapshots with a monotonic revision per epoch. Guests send `SWEEP`, `READY`/`UNREADY`, and `RESYNC`; the host validates the sender, applies sweeps, and republishes.
 - The round starts only when both seats are filled and both are ready. A guest leaving mid-game pauses the round (`OPPONENT LEFT`) and keeps the seat; the host can end it. A replacement is seated only after the host ends the round and a new game starts.
+- The host owns the authoritative world and allocates one monotonic revision per snapshot across transports. Live motion is sent over UDP at ~60 Hz, with a 5 Hz TCP fallback and an immediate TCP snapshot whenever a sweep changes scores/lives/phase or the round ends. Guests buffer snapshots in a bounded 12-entry ring and render a 32 ms-delayed interpolated copy; older revisions are ignored and invalid snapshots trigger `RESYNC`.
 - Snapshots carry `epoch`/`revision`; older ones are ignored, invalid ones trigger a resync, and game-over snapshots may show zero shared lives.
-- Verification is mock-verified with a three-iframe harness (host/guest/spectator): lobby gating, owner/guest score convergence, spectator read-only input, pause/end/reseat, and revision flow. Real Free4Talk developer mode with a second human profile was not available in this environment; that specific check remains for the reviewer.
+- Verification is mock-verified with `harness.html` (two real app iframes plus a TCP/UDP relay with optional delay, jitter, and UDP loss): normal ~58 snapshots/s and 60 fps on both clients with converging scores; 20% UDP loss plus 40 ms delay/jitter ~32/s received at 60 fps with convergence; 100% UDP loss falls back to ~5 TCP/s at 60 fps with convergence. Real Free4Talk developer mode with a second human profile was not available in this environment; that specific check remains for the reviewer.
 
 The game store uses the persist key `fruit-slice-store`. The previous `breakout-store` entry is no longer read; its saved best score and mute state are orphaned because they belong to the previous game.
 
@@ -137,9 +149,9 @@ The game store uses the persist key `fruit-slice-store`. The previous `breakout-
 
 ### Verification Status
 
-- Mock-verified: three-iframe harness (host/guest/spectator) confirmed lobby gating, owner and guest scoring convergence, spectator read-only input, pause/end/reseat, revision flow, and no resync loop during play.
+- Mock-verified: `harness.html` with two real app iframes and a TCP/UDP relay confirmed normal, lossy, and UDP-off runs: 60 fps on both clients, ~58 snapshots/s normal (53 UDP + 5 TCP), ~32/s received under 20% UDP loss plus 40 ms delay/jitter, and ~5/s TCP-only fallback, with owner/guest score convergence in each case and no invalid snapshots.
 - Not run: real Free4Talk developer mode with two human profiles; that environment was not available here. Repeat that check before treating the resubmission as fully verified.
-- Gates: `pnpm lint` 0 errors/0 warnings; `pnpm build` OK; `pnpm test` 52/52 (7 node:test + 45 Vitest).
+- Gates: `pnpm lint` 0 errors/0 warnings; `pnpm build` OK; `pnpm test` 56/56 (7 node:test + 49 Vitest).
 
 ## Publishing Requirements
 

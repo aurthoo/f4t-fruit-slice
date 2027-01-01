@@ -20,13 +20,20 @@ import {
   type SessionReason,
   type SessionSnapshot,
 } from "../utils/multiplayer";
-import { interpolateWorld } from "../utils/snapshotInterpolation";
+import {
+  pushWorldSnapshot,
+  sampleWorldSnapshots,
+  type WorldSnapshot,
+} from "../utils/snapshotBuffer";
 import type { Free4TalkParticipant } from "../store/free4talkStore";
 
 type Role = "owner" | "guest" | "spectator";
 const PERF_DEBUG_ENABLED =
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).has("perfDebug");
+
+const LIVE_SNAPSHOT_INTERVAL_MS = 16;
+const TCP_FALLBACK_INTERVAL_MS = 200;
 
 interface View {
   role: Role;
@@ -40,6 +47,7 @@ interface View {
 
 interface Options {
   sendTcp: (to: string | string[], data: unknown) => void;
+  sendUdp: (to: string | string[], data: unknown) => void;
   me: Free4TalkParticipant | null;
   remote: Free4TalkParticipant[];
 }
@@ -58,6 +66,29 @@ function cloneWorld(world: FruitSliceWorld): FruitSliceWorld {
   return JSON.parse(JSON.stringify(world)) as FruitSliceWorld;
 }
 
+function worldMetaKey(world: FruitSliceWorld, epoch: number): string {
+  return `${epoch}|${world.players
+    .map((entry) => `${entry.id}:${entry.score}`)
+    .join(";")}|${world.lives}|${world.phase}`;
+}
+
+function viewKey(view: View): string {
+  return [
+    view.role,
+    view.seat,
+    view.phase,
+    view.reason,
+    view.players
+      .map((player) => `${player.id}:${player.seat}:${player.ready}:${player.present}`)
+      .join(";"),
+    view.result
+      ? `${view.result.winnerId}:${view.result.scores
+          .map((entry) => `${entry.id}:${entry.score}`)
+          .join(";")}`
+      : "",
+  ].join("|");
+}
+
 function isNewer(
   candidate: SessionSnapshot,
   current: SessionSnapshot | null,
@@ -71,7 +102,7 @@ function isNewer(
 }
 
 export function useMultiplayerGame(options: Options) {
-  const { sendTcp, me, remote } = options;
+  const { sendTcp, sendUdp: sendUdpMessage, me, remote } = options;
   const perfDebug = PERF_DEBUG_ENABLED;
   const netPerfRef = useRef({
     windowStart: 0,
@@ -79,6 +110,14 @@ export function useMultiplayerGame(options: Options) {
     sweepsReceived: 0,
     snapshotsSent: 0,
     snapshotsReceived: 0,
+    udpSent: 0,
+    tcpSent: 0,
+    totalSweepsSent: 0,
+    totalSweepsReceived: 0,
+    totalSnapshotsSent: 0,
+    totalSnapshotsReceived: 0,
+    totalUdpSent: 0,
+    totalTcpSent: 0,
     invalidSnapshots: 0,
     staleSnapshots: 0,
     snapshotBuildMs: 0,
@@ -95,24 +134,17 @@ export function useMultiplayerGame(options: Options) {
   const renderWorldRef = useRef<FruitSliceWorld | null>(null);
   const viewRef = useRef<View>(EMPTY_VIEW);
   const snapshotRef = useRef<SessionSnapshot | null>(null);
-  const previousRenderSnapshotRef = useRef<{
-    epoch: number;
-    receivedAt: number;
-    world: FruitSliceWorld;
-  } | null>(null);
-  const latestRenderSnapshotRef = useRef<{
-    epoch: number;
-    receivedAt: number;
-    world: FruitSliceWorld;
-  } | null>(null);
   const hasSnapshotRef = useRef(false);
+  const snapshotBufferRef = useRef<WorldSnapshot[]>([]);
+  const lastMetaKeyRef = useRef<string | null>(null);
+  const lastLivePublishRef = useRef(0);
+  const lastTcpFallbackRef = useRef(0);
   const epochRef = useRef(0);
   const revisionRef = useRef(0);
   const phaseRef = useRef<SessionPhase>("lobby");
   const reasonRef = useRef<SessionReason>("none");
   const playersRef = useRef<SeatPlayer[]>([]);
   const seatedGuestRef = useRef<string | null>(null);
-  const lastPublishRef = useRef(0);
   const resyncTimerRef = useRef<number | null>(null);
   const [view, setView] = useState<View>(EMPTY_VIEW);
   const [scores, setScores] = useState<{ id: string; score: number }[]>([]);
@@ -121,18 +153,24 @@ export function useMultiplayerGame(options: Options) {
   const commit = useCallback((next: View | ((previous: View) => View)) => {
     const resolved =
       typeof next === "function" ? next(viewRef.current) : next;
+    if (viewKey(resolved) === viewKey(viewRef.current)) return;
     viewRef.current = resolved;
     setView(resolved);
   }, []);
 
-  const syncMeta = useCallback((world: FruitSliceWorld | null) => {
-    setScores(
-      world
-        ? world.players.map((entry) => ({ id: entry.id, score: entry.score }))
-        : [],
-    );
-    setLives(world ? world.lives : 3);
-  }, []);
+  const syncMeta = useCallback(
+    (world: FruitSliceWorld | null, epoch = epochRef.current) => {
+      if (!world) return;
+      const key = worldMetaKey(world, epoch);
+      if (key === lastMetaKeyRef.current) return;
+      lastMetaKeyRef.current = key;
+      setScores(
+        world.players.map((entry) => ({ id: entry.id, score: entry.score })),
+      );
+      setLives(world.lives);
+    },
+    [],
+  );
 
   const send = useCallback(
     (to: string | string[], data: unknown) => {
@@ -152,33 +190,59 @@ export function useMultiplayerGame(options: Options) {
     [sendTcp, perfDebug],
   );
 
-  const publish = useCallback(() => {
-    if (viewRef.current.role !== "owner") return;
-    const ownerId = playersRef.current.find((player) => player.seat === 1)?.id;
-    const recipientIds = playersRef.current
-      .filter((player) => player.id !== ownerId)
-      .map((player) => player.id);
-    if (ownerId === null || recipientIds.length === 0) return;
+  const sendUdp = useCallback(
+    (to: string | string[], data: unknown) => {
+      try {
+        sendUdpMessage(to, data);
+      } catch {
+        // Best-effort transport; the next TCP keyframe or snapshot resyncs.
+      }
+    },
+    [sendUdpMessage],
+  );
 
-    syncMeta(worldRef.current);
+  const publish = useCallback(
+    (transport: "TCP" | "UDP" = "TCP") => {
+      if (viewRef.current.role !== "owner") return;
+      const ownerId = playersRef.current.find((player) => player.seat === 1)?.id;
+      const recipientIds = playersRef.current
+        .filter((player) => player.id !== ownerId)
+        .map((player) => player.id);
+      if (ownerId === null || recipientIds.length === 0) return;
 
-    revisionRef.current += 1;
-    const buildStartedAt = perfDebug ? performance.now() : 0;
-    const snapshot: SessionSnapshot = {
-      epoch: epochRef.current,
-      revision: revisionRef.current,
-      phase: phaseRef.current,
-      reason: reasonRef.current,
-      players: playersRef.current.map((player) => ({ ...player })),
-      world: cloneWorld(worldRef.current ?? createWorld()),
-    };
-    if (perfDebug) {
-      const stats = netPerfRef.current;
-      stats.snapshotsSent++;
-      stats.snapshotBuildMs += performance.now() - buildStartedAt;
-    }
-    send(recipientIds, { type: "STATE", snapshot });
-  }, [send, syncMeta, perfDebug]);
+      syncMeta(worldRef.current);
+
+      revisionRef.current += 1;
+      const buildStartedAt = perfDebug ? performance.now() : 0;
+      const snapshot: SessionSnapshot = {
+        epoch: epochRef.current,
+        revision: revisionRef.current,
+        phase: phaseRef.current,
+        reason: reasonRef.current,
+        players: playersRef.current.map((player) => ({ ...player })),
+        world: cloneWorld(worldRef.current ?? createWorld()),
+      };
+      if (perfDebug) {
+        const stats = netPerfRef.current;
+        stats.snapshotsSent++;
+        stats.totalSnapshotsSent++;
+        if (transport === "UDP") {
+          stats.udpSent++;
+          stats.totalUdpSent++;
+        } else {
+          stats.tcpSent++;
+          stats.totalTcpSent++;
+        }
+        stats.snapshotBuildMs += performance.now() - buildStartedAt;
+      }
+      if (transport === "UDP") {
+        sendUdp(recipientIds, { type: "STATE", snapshot });
+      } else {
+        send(recipientIds, { type: "STATE", snapshot });
+      }
+    },
+    [send, sendUdp, syncMeta, perfDebug],
+  );
 
   const finish = useCallback(
     (result: GameResult) => {
@@ -221,7 +285,7 @@ export function useMultiplayerGame(options: Options) {
         if (!world || world.phase !== "playing") return;
 
         const sweepStartedAt = perfDebug ? performance.now() : 0;
-        const { result } = bladeSweep(
+        const { events, result } = bladeSweep(
           world,
           message.x1,
           message.y1,
@@ -232,14 +296,15 @@ export function useMultiplayerGame(options: Options) {
         if (perfDebug) {
           const stats = netPerfRef.current;
           stats.sweepsReceived++;
+          stats.totalSweepsReceived++;
           stats.sweepApplyMs += performance.now() - sweepStartedAt;
         }
         if (result) {
           finish(result);
-        } else {
-          // The 20 Hz frame publish carries the update; avoid one snapshot
-          // per pointer event.
-          lastPublishRef.current = performance.now();
+        } else if (events.length > 0) {
+          // A discrete world change goes over TCP immediately; the 60 Hz
+          // UDP stream carries the in-flight motion between these updates.
+          publish("TCP");
         }
         return;
       }
@@ -296,17 +361,13 @@ export function useMultiplayerGame(options: Options) {
         }
         stats.lastSnapshotAt = receivedAt;
         stats.snapshotsReceived++;
+        stats.totalSnapshotsReceived++;
       }
-      const latestRenderSnapshot = latestRenderSnapshotRef.current;
-      previousRenderSnapshotRef.current =
-        latestRenderSnapshot?.epoch === snapshot.epoch
-          ? latestRenderSnapshot
-          : null;
-      latestRenderSnapshotRef.current = {
-        epoch: snapshot.epoch,
-        receivedAt,
-        world: snapshot.world,
-      };
+      if (snapshot.phase !== "playing" || snapshot.world.phase !== "playing") {
+        snapshotBufferRef.current = [];
+      } else {
+        pushWorldSnapshot(snapshotBufferRef.current, snapshot.world, receivedAt);
+      }
       hasSnapshotRef.current = true;
       epochRef.current = snapshot.epoch;
       revisionRef.current = snapshot.revision;
@@ -364,6 +425,24 @@ export function useMultiplayerGame(options: Options) {
     window.addEventListener("free4talk:message", handler);
     return () => window.removeEventListener("free4talk:message", handler);
   }, [handleMessage]);
+
+  // Perf/e2e hook: live transport counters, no behavior change.
+  useEffect(() => {
+    if (!perfDebug) return;
+    const target = window as Window & { __fruitPerf?: Record<string, unknown> };
+    target.__fruitPerf = {
+      ...(target.__fruitPerf ?? {}),
+      get network() {
+        const stats = netPerfRef.current;
+        return {
+          ...stats,
+          bufferDepth: snapshotBufferRef.current.length,
+          phase: phaseRef.current,
+          epoch: epochRef.current,
+        };
+      },
+    };
+  }, [perfDebug]);
 
   // Roster/seat resolution. Readiness is preserved by participant id.
   useEffect(() => {
@@ -506,6 +585,8 @@ export function useMultiplayerGame(options: Options) {
     worldRef.current = world;
     phaseRef.current = "playing";
     reasonRef.current = "none";
+    lastMetaKeyRef.current = null;
+    snapshotBufferRef.current = [];
     commit({
       ...viewRef.current,
       phase: "playing",
@@ -539,6 +620,8 @@ export function useMultiplayerGame(options: Options) {
         };
     phaseRef.current = "lobby";
     reasonRef.current = "none";
+    lastMetaKeyRef.current = null;
+    snapshotBufferRef.current = [];
     playersRef.current = resolved.players.map((player) => ({
       ...player,
       ready: false,
@@ -564,7 +647,7 @@ export function useMultiplayerGame(options: Options) {
         const host = playersRef.current.find((player) => player.seat === 1);
         if (!host) return;
 
-        const { result } = bladeSweep(
+        const { events, result } = bladeSweep(
           world,
           x1,
           y1,
@@ -573,11 +656,7 @@ export function useMultiplayerGame(options: Options) {
           host.id,
         );
         if (result) finish(result);
-        else {
-          // The 20 Hz frame publish carries the update; avoid one snapshot
-          // per pointer event.
-          lastPublishRef.current = performance.now();
-        }
+        else if (events.length > 0) publish("TCP");
         return;
       }
 
@@ -586,6 +665,7 @@ export function useMultiplayerGame(options: Options) {
       const ownerId = playersRef.current.find((player) => player.seat === 1)?.id;
       if (!ownerId) return;
       if (perfDebug) netPerfRef.current.sweepsSent++;
+      if (perfDebug) netPerfRef.current.totalSweepsSent++;
       send(ownerId, {
         type: "SWEEP",
         x1,
@@ -594,7 +674,7 @@ export function useMultiplayerGame(options: Options) {
         y2,
       } satisfies ClientMessage);
     },
-    [finish, send, perfDebug],
+    [finish, publish, send, perfDebug],
   );
 
   const onFrame = useCallback(
@@ -617,6 +697,9 @@ export function useMultiplayerGame(options: Options) {
             snapshotsReceivedPerSecond: Number(
               (stats.snapshotsReceived / seconds).toFixed(1),
             ),
+            udpSentPerSecond: Number((stats.udpSent / seconds).toFixed(1)),
+            tcpFallbackSentPerSecond: Number((stats.tcpSent / seconds).toFixed(1)),
+            snapshotBufferDepth: snapshotBufferRef.current.length,
             averageSnapshotGapMs: stats.snapshotGaps
               ? Number((stats.snapshotGapMs / stats.snapshotGaps).toFixed(1))
               : 0,
@@ -648,6 +731,8 @@ export function useMultiplayerGame(options: Options) {
           stats.sweepsReceived = 0;
           stats.snapshotsSent = 0;
           stats.snapshotsReceived = 0;
+          stats.udpSent = 0;
+          stats.tcpSent = 0;
           stats.invalidSnapshots = 0;
           stats.staleSnapshots = 0;
           stats.snapshotBuildMs = 0;
@@ -658,39 +743,21 @@ export function useMultiplayerGame(options: Options) {
           stats.snapshotGaps = 0;
         }
       }
-      if (viewRef.current.role !== "owner") {
-        const latest = latestRenderSnapshotRef.current;
-        if (!latest) return;
-        const previous = previousRenderSnapshotRef.current;
-        const renderTime = time - 50;
-        let alpha = 1;
-        let extrapolateFrames = 0;
-
-        if (previous && latest.receivedAt > previous.receivedAt) {
-          if (renderTime <= latest.receivedAt) {
-            alpha =
-              (renderTime - previous.receivedAt) /
-              (latest.receivedAt - previous.receivedAt);
-          } else {
-            extrapolateFrames = (renderTime - latest.receivedAt) / (1000 / 60);
-          }
+      if (viewRef.current.role === "owner") {
+        if (phaseRef.current !== "playing") return;
+        const now = performance.now();
+        if (now - lastLivePublishRef.current >= LIVE_SNAPSHOT_INTERVAL_MS) {
+          lastLivePublishRef.current = now;
+          publish("UDP");
         }
-
-        renderWorldRef.current = previous
-          ? interpolateWorld(
-              previous.world,
-              latest.world,
-              alpha,
-              extrapolateFrames,
-            )
-          : interpolateWorld(latest.world, latest.world, 1);
+        if (now - lastTcpFallbackRef.current >= TCP_FALLBACK_INTERVAL_MS) {
+          lastTcpFallbackRef.current = now;
+          publish("TCP");
+        }
         return;
       }
-      if (phaseRef.current !== "playing") return;
-      const now = performance.now();
-      if (now - lastPublishRef.current < 50) return;
-      lastPublishRef.current = now;
-      publish();
+      const sampled = sampleWorldSnapshots(snapshotBufferRef.current, time);
+      renderWorldRef.current = sampled ?? snapshotRef.current?.world ?? null;
     },
     [publish, perfDebug],
   );

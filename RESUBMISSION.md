@@ -16,6 +16,6 @@ The app provides a shared real-time game for two participants in the same room. 
 
 Suggested review steps: open the app as the host and in a second profile in the same room; press READY in both profiles; have the host start; then slice fruit from each profile and confirm the same board, per-player scores, and shared hearts update on both screens. A third profile can confirm the spectator is read-only.
 
-Verification: the local three-iframe mock parent (host/guest/spectator) confirmed lobby gating, owner and guest score convergence, spectator read-only input, pause/end/reseat, and revision flow. Real Free4Talk developer mode with two human profiles has not been run for this revision. `pnpm lint` and `pnpm build` pass; `pnpm test` passes 52 tests (7 `node:test` + 45 Vitest). This is a static GitHub Pages build with no app server, accounts, or personal-data collection.
+Verification: the local two-iframe mock parent with a TCP/UDP relay confirmed normal, lossy, and UDP-off runs — 60 fps on both clients, ~58 snapshots/s normal (53 UDP + 5 TCP), ~32/s received under 20% UDP loss plus 40 ms delay/jitter, and ~5/s TCP-only fallback, with owner/guest score convergence and no invalid snapshots. The owner now streams live motion over UDP with a bounded 12-snapshot guest render buffer at a 32 ms delay, and the board is 600x800 with scaled fruit/physics. Real Free4Talk developer mode with two human profiles has not been run for this revision. `pnpm lint` and `pnpm build` pass; `pnpm test` passes 56 tests (7 `node:test` + 49 Vitest). This is a static GitHub Pages build with no app server, accounts, or personal-data collection.
 
-Version: 1.2.2
+Version: 1.3.0

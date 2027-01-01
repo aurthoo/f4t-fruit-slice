@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fruit Slice multiplayer harness</title>
+    <style>
+      body {
+        margin: 0;
+        background: #0b1220;
+        color: #dbe9f5;
+        font: 14px/1.4 system-ui, sans-serif;
+      }
+      #stage {
+        display: flex;
+        gap: 12px;
+        padding: 12px;
+        flex-wrap: wrap;
+      }
+      iframe {
+        width: 520px;
+        height: 760px;
+        border: 1px solid #244;
+        background: #08111c;
+      }
+      #log {
+        white-space: pre-wrap;
+        padding: 0 12px 12px;
+        font: 12px/1.35 ui-monospace, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <iframe id="owner" title="owner"></iframe>
+      <iframe id="guest" title="guest"></iframe>
+    </div>
+    <pre id="log"></pre>
+    <script>
+      const ORIGIN = location.origin;
+      const PARAMS = new URLSearchParams(location.search);
+      const PERF = PARAMS.has("perf");
+      const APP_SRC = `/?perfDebug&parentOrigin=${encodeURIComponent(ORIGIN)}`;
+      const NET_DELAY = Number(PARAMS.get("delay") ?? 0);
+      const NET_JITTER = Number(PARAMS.get("jitter") ?? 0);
+      const UDP_DELAY = Number(PARAMS.get("udpDelay") ?? 0);
+      const UDP_JITTER = Number(PARAMS.get("udpJitter") ?? 0);
+      const UDP_DROP = Number(PARAMS.get("udpDrop") ?? 0);
+
+      const stats = {
+        stateMessages: 0,
+        stateBytes: 0,
+        maxStateBytes: 0,
+        stateTcp: 0,
+        stateUdp: 0,
+        udpScheduled: 0,
+        udpDelivered: 0,
+        udpDropped: 0,
+        sweepsSent: 0,
+        sweepsReceived: 0,
+      };
+
+      const identities = {
+        owner: { id: "owner-1", role: "OWNER" },
+        guest: { id: "guest-1", role: "GUEST" },
+      };
+
+      const logEl = document.getElementById("log");
+      const log = (...parts) => {
+        logEl.textContent +=
+          parts.map((part) => String(part)).join(" ") + "\n";
+      };
+
+      const post = (frame, message) =>
+        frame.contentWindow.postMessage(message, ORIGIN);
+
+      const rosterFor = (key) =>
+        Object.entries(identities)
+          .filter(([other]) => other !== key)
+          .map(([, participant]) => ({ ...participant }));
+
+      const sendIdentity = (frame, key) => {
+        const participant = identities[key];
+        post(frame, {
+          cmd: "ME",
+          from: "parent",
+          data: { id: participant.id, role: participant.role },
+        });
+        post(frame, {
+          cmd: "PARTICIPANT_LIST",
+          from: "parent",
+          data: rosterFor(key),
+        });
+        post(frame, {
+          cmd: "DISPLAY_MODE",
+          from: "parent",
+          data: "NORMAL",
+        });
+        post(frame, { cmd: "READY", from: "parent", data: {} });
+      };
+
+      const relay = (target, outgoing, senderKey) => {
+        const data = outgoing?.data ?? {};
+        const isState =
+          data?.type === "STATE" || data?.kind === "STATE";
+        if (isState) {
+          const size = JSON.stringify(outgoing).length;
+          stats.stateMessages += 1;
+          stats.stateBytes += size;
+          stats.maxStateBytes = Math.max(stats.maxStateBytes, size);
+          if (outgoing.protocol === "UDP") stats.stateUdp += 1;
+          else stats.stateTcp += 1;
+        }
+        if (data?.type === "SWEEP") stats.sweepsSent += 1;
+
+        const isUdp = outgoing?.protocol === "UDP";
+        if (isUdp) {
+          if (Math.random() < UDP_DROP) {
+            stats.udpDropped += 1;
+            return;
+          }
+          stats.udpScheduled += 1;
+        }
+
+        const delay =
+          NET_DELAY +
+          Math.random() * NET_JITTER +
+          (isUdp ? UDP_DELAY + Math.random() * UDP_JITTER : 0);
+        if (delay > 0) {
+          setTimeout(() => {
+            post(target, outgoing);
+            if (isUdp) stats.udpDelivered += 1;
+          }, delay);
+        } else {
+          post(target, outgoing);
+          if (isUdp) stats.udpDelivered += 1;
+        }
+      };
+
+      const wire = (frame, key) => {
+        frame.addEventListener("load", () => {
+          setTimeout(() => sendIdentity(frame, key), 50);
+        });
+        window.addEventListener("message", (event) => {
+          if (event.origin !== ORIGIN || event.source !== frame.contentWindow) {
+            return;
+          }
+          const message = event.data;
+          if (!message) return;
+          if (message.cmd === "READY") {
+            sendIdentity(frame, key);
+            return;
+          }
+          for (const other of Object.keys(identities)) {
+            if (other === key) continue;
+            const target = document.getElementById(other);
+            if (!target) continue;
+            relay(
+              target,
+              { ...message, from: identities[key].id },
+              key,
+            );
+          }
+        });
+      };
+
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+      const waitFor = async (predicate, timeout = 5000) => {
+        const started = Date.now();
+        while (Date.now() - started < timeout) {
+          if (predicate()) return true;
+          await wait(50);
+        }
+        return false;
+      };
+
+      const startGame = async () => {
+        const ownerDoc = document.getElementById("owner").contentDocument;
+        const guestDoc = document.getElementById("guest").contentDocument;
+        const ready = await waitFor(
+          () =>
+            ownerDoc?.querySelector("#btn-ready") &&
+            guestDoc?.querySelector("#btn-ready"),
+        );
+        if (!ready) {
+          log("LOBBY BUTTONS NOT FOUND");
+          return;
+        }
+        guestDoc.getElementById("btn-ready").click();
+        await wait(150);
+        ownerDoc.getElementById("btn-ready").click();
+        await wait(150);
+        const started = await waitFor(() =>
+          ownerDoc?.querySelector("#btn-start"),
+        );
+        if (started) ownerDoc.getElementById("btn-start").click();
+        else log("START BUTTON NOT FOUND");
+      };
+
+      const sweep = (frame, yRatio, index) => {
+        const doc = frame.contentDocument;
+        const canvas = doc?.querySelector("canvas");
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        const y = rect.height * yRatio;
+        const steps = 12;
+        const offset = (index % 5) * 40;
+        const x0 = 20 + offset;
+        const x1 = rect.width - 20 - offset;
+        const target = frame.contentWindow;
+        target.PointerEvent &&
+          canvas.dispatchEvent(
+            new target.PointerEvent("pointerdown", {
+              bubbles: true,
+              pointerId: 7,
+              pointerType: "mouse",
+              isPrimary: true,
+              button: 0,
+              clientX: rect.left + x0,
+              clientY: rect.top + y,
+            }),
+          );
+        for (let step = 1; step <= steps; step += 1) {
+          const x = x0 + ((x1 - x0) * step) / steps;
+          canvas.dispatchEvent(
+            new target.PointerEvent("pointermove", {
+              bubbles: true,
+              pointerId: 7,
+              pointerType: "mouse",
+              isPrimary: true,
+              button: 0,
+              clientX: rect.left + x,
+              clientY: rect.top + y,
+            }),
+          );
+        }
+        canvas.dispatchEvent(
+          new target.PointerEvent("pointerup", {
+            bubbles: true,
+            pointerId: 7,
+            pointerType: "mouse",
+            isPrimary: true,
+            button: 0,
+            clientX: rect.left + x1,
+            clientY: rect.top + y,
+          }),
+        );
+      };
+
+      const measureFrames = (frame, ms) => {
+        const win = frame.contentWindow;
+        return win.eval(
+          `new Promise((resolve) => {
+            let frames = 0;
+            const started = performance.now();
+            const tick = (now) => {
+              frames += 1;
+              if (now - started < ${ms}) requestAnimationFrame(tick);
+              else resolve(frames / ((now - started) / 1000));
+            };
+            requestAnimationFrame(tick);
+          })`,
+        );
+      };
+
+      const readScores = (frame) => {
+        const doc = frame.contentDocument;
+        if (!doc) return [];
+        return [...doc.querySelectorAll(".hud-scores .hud-item span")]
+          .slice(0, 2)
+          .map((node) => Number(node.textContent ?? 0));
+      };
+
+      const run = async () => {
+        wire(document.getElementById("owner"), "owner");
+        wire(document.getElementById("guest"), "guest");
+        document.getElementById("owner").src = APP_SRC;
+        document.getElementById("guest").src = APP_SRC;
+
+        await wait(1200);
+        await startGame();
+        await wait(500);
+
+        const owner = document.getElementById("owner");
+        const guest = document.getElementById("guest");
+        const ownerBefore = await owner.contentWindow.eval(
+          "window.__fruitPerf?.network ?? null",
+        );
+        const guestBefore = await guest.contentWindow.eval(
+          "window.__fruitPerf?.network ?? null",
+        );
+
+        const started = Date.now();
+        let index = 0;
+        while (Date.now() - started < 6000) {
+          sweep(guest, 0.18 + (index % 6) * 0.11, index);
+          index += 1;
+          await wait(450);
+        }
+        const elapsed = (Date.now() - started) / 1000;
+
+        const ownerAfter = await owner.contentWindow.eval(
+          "window.__fruitPerf?.network ?? null",
+        );
+        const guestAfter = await guest.contentWindow.eval(
+          "window.__fruitPerf?.network ?? null",
+        );
+        const ownerFrames = await measureFrames(owner, 2000);
+        const guestFrames = await measureFrames(guest, 2000);
+
+        const diff = (before, after, key) =>
+          Number(after?.[key] ?? 0) - Number(before?.[key] ?? 0);
+        const rate = (before, after, key) =>
+          Number((diff(before, after, key) / elapsed).toFixed(1));
+        const result = {
+          elapsed: Number(elapsed.toFixed(2)),
+          owner: {
+            framesPerSecond: Number(ownerFrames.toFixed(1)),
+            sweepsReceivedPerSecond: rate(
+              ownerBefore,
+              ownerAfter,
+              "totalSweepsReceived",
+            ),
+            snapshotsSentPerSecond: rate(
+              ownerBefore,
+              ownerAfter,
+              "totalSnapshotsSent",
+            ),
+            udpSentPerSecond: rate(ownerBefore, ownerAfter, "totalUdpSent"),
+            tcpSentPerSecond: rate(ownerBefore, ownerAfter, "totalTcpSent"),
+            averageSnapshotGapMs:
+              ownerAfter?.averageSnapshotGapMs ?? null,
+            bufferDepth: ownerAfter?.bufferDepth ?? null,
+          },
+          guest: {
+            framesPerSecond: Number(guestFrames.toFixed(1)),
+            sweepsSentPerSecond: rate(
+              guestBefore,
+              guestAfter,
+              "totalSweepsSent",
+            ),
+            snapshotsReceivedPerSecond: rate(
+              guestBefore,
+              guestAfter,
+              "totalSnapshotsReceived",
+            ),
+            bufferDepth: guestAfter?.bufferDepth ?? null,
+            staleSnapshots: guestAfter?.staleSnapshots ?? null,
+            invalidSnapshots: guestAfter?.invalidSnapshots ?? null,
+            averageSnapshotGapMs:
+              guestAfter?.averageSnapshotGapMs ?? null,
+            phase: guestAfter?.phase ?? null,
+            epoch: guestAfter?.epoch ?? null,
+          },
+          scores: {
+            owner: readScores(owner),
+            guest: readScores(guest),
+          },
+          relay: { ...stats },
+        };
+        window.__result = result;
+        log("RESULT " + JSON.stringify(result));
+      };
+
+      run().catch((error) => {
+        console.error(error);
+        log("ERROR " + error?.stack ?? error);
+      });
+    </script>
+  </body>
+</html>

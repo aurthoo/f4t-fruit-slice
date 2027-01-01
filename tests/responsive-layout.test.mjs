@@ -38,8 +38,8 @@ test("uses the fruit slice canvas aspect ratio in the layout rules", () => {
     "Expected the fruit slice responsive wrap width",
   );
   assert.ok(wrap.includes("calc((100vh - 96px) * 0.75)"));
-  assert.match(wrap, /width:\s*min\(480px,\s*100%,/);
-  assert.match(fruitLogic, /export const W = 480;/);
-  assert.match(fruitLogic, /export const H = 640;/);
+  assert.match(wrap, /width:\s*min\(600px,\s*100%,/);
+  assert.match(fruitLogic, /export const W = 600;/);
+  assert.match(fruitLogic, /export const H = 800;/);
   assert.doesNotMatch(gameComponent, /width: "min\(520px/);
 });
