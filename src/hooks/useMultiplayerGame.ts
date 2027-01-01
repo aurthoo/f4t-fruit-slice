@@ -20,6 +20,7 @@ import {
   type SessionReason,
   type SessionSnapshot,
 } from "../utils/multiplayer";
+import { interpolateWorld } from "../utils/snapshotInterpolation";
 import type { Free4TalkParticipant } from "../store/free4talkStore";
 
 type Role = "owner" | "guest" | "spectator";
@@ -71,8 +72,19 @@ export function useMultiplayerGame(options: Options) {
 
   const worldRef = useRef<FruitSliceWorld | null>(null);
   if (worldRef.current === null) worldRef.current = createWorld();
+  const renderWorldRef = useRef<FruitSliceWorld | null>(null);
   const viewRef = useRef<View>(EMPTY_VIEW);
   const snapshotRef = useRef<SessionSnapshot | null>(null);
+  const previousRenderSnapshotRef = useRef<{
+    epoch: number;
+    receivedAt: number;
+    world: FruitSliceWorld;
+  } | null>(null);
+  const latestRenderSnapshotRef = useRef<{
+    epoch: number;
+    receivedAt: number;
+    world: FruitSliceWorld;
+  } | null>(null);
   const hasSnapshotRef = useRef(false);
   const epochRef = useRef(0);
   const revisionRef = useRef(0);
@@ -228,6 +240,17 @@ export function useMultiplayerGame(options: Options) {
       if (!isNewer(snapshot, snapshotRef.current)) return;
 
       snapshotRef.current = snapshot;
+      const receivedAt = performance.now();
+      const latestRenderSnapshot = latestRenderSnapshotRef.current;
+      previousRenderSnapshotRef.current =
+        latestRenderSnapshot?.epoch === snapshot.epoch
+          ? latestRenderSnapshot
+          : null;
+      latestRenderSnapshotRef.current = {
+        epoch: snapshot.epoch,
+        receivedAt,
+        world: snapshot.world,
+      };
       hasSnapshotRef.current = true;
       epochRef.current = snapshot.epoch;
       revisionRef.current = snapshot.revision;
@@ -518,8 +541,35 @@ export function useMultiplayerGame(options: Options) {
   );
 
   const onFrame = useCallback(
-    () => {
-      if (viewRef.current.role !== "owner") return;
+    (time: number) => {
+      if (viewRef.current.role !== "owner") {
+        const latest = latestRenderSnapshotRef.current;
+        if (!latest) return;
+        const previous = previousRenderSnapshotRef.current;
+        const renderTime = time - 50;
+        let alpha = 1;
+        let extrapolateFrames = 0;
+
+        if (previous && latest.receivedAt > previous.receivedAt) {
+          if (renderTime <= latest.receivedAt) {
+            alpha =
+              (renderTime - previous.receivedAt) /
+              (latest.receivedAt - previous.receivedAt);
+          } else {
+            extrapolateFrames = (renderTime - latest.receivedAt) / (1000 / 60);
+          }
+        }
+
+        renderWorldRef.current = previous
+          ? interpolateWorld(
+              previous.world,
+              latest.world,
+              alpha,
+              extrapolateFrames,
+            )
+          : interpolateWorld(latest.world, latest.world, 1);
+        return;
+      }
       if (phaseRef.current !== "playing") return;
       const now = performance.now();
       if (now - lastPublishRef.current < 50) return;
@@ -539,6 +589,7 @@ export function useMultiplayerGame(options: Options) {
   return {
     ...view,
     worldRef,
+    renderWorldRef,
     scores,
     lives,
     canSlice:

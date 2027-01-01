@@ -14,6 +14,8 @@ import {
   type FruitSliceWorld,
   type GameResult,
 } from "../utils/fruitSlice";
+import { expireBladePoints } from "../utils/bladeTrail";
+import { getCanvasScale } from "../utils/canvasScale";
 
 interface BladePoint {
   x: number;
@@ -28,10 +30,11 @@ interface ScoreEntry {
 
 interface FruitSliceProps {
   worldRef: RefObject<FruitSliceWorld | null>;
+  renderWorldRef: RefObject<FruitSliceWorld | null>;
   role: "owner" | "guest" | "spectator";
   canSlice: boolean;
   onSweep: (x1: number, y1: number, x2: number, y2: number) => void;
-  onFrame: (world: FruitSliceWorld) => void;
+  onFrame: (time: number) => void;
   onResult: (result: GameResult) => void;
   scores: ScoreEntry[];
   lives: number;
@@ -125,6 +128,7 @@ function drawBomb(
   x: number,
   y: number,
   r: number,
+  includeFlame = true,
 ): void {
   ctx.save();
   ctx.translate(x, y);
@@ -143,18 +147,89 @@ function drawBomb(
   ctx.moveTo(r * 0.1, -r * 0.95);
   ctx.quadraticCurveTo(r * 0.7, -r * 1.5, r * 0.35, -r * 1.85);
   ctx.stroke();
-  const flicker = 0.6 + Math.random() * 0.4;
+  if (includeFlame) {
+    const flicker = 0.75 + Math.sin(performance.now() / 45 + x) * 0.15;
+    ctx.fillStyle = `rgba(255,190,60,${flicker.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(r * 0.35, -r * 1.92, r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+interface RenderCache {
+  scale: number;
+  background: HTMLCanvasElement;
+  fruitSprites: HTMLCanvasElement[];
+  bombSprite: HTMLCanvasElement;
+}
+
+function createLayer(width: number, height: number, scale: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  return { canvas, ctx };
+}
+
+function createRenderCache(scale: number): RenderCache | null {
+  const background = createLayer(W + 80, H + 80, scale);
+  const spriteSize = 128;
+  const bombLayer = createLayer(spriteSize, spriteSize, scale);
+  if (!background || !bombLayer) return null;
+
+  const bgCtx = background.ctx;
+  const bg = bgCtx.createLinearGradient(0, 40, 0, H + 40);
+  bg.addColorStop(0, "#241a30");
+  bg.addColorStop(1, "#171221");
+  bgCtx.fillStyle = bg;
+  bgCtx.fillRect(0, 0, W + 80, H + 80);
+
+  const glow = bgCtx.createRadialGradient(
+    W / 2 + 40,
+    H * 0.55 + 40,
+    20,
+    W / 2 + 40,
+    H * 0.55 + 40,
+    W * 0.8,
+  );
+  glow.addColorStop(0, "rgba(255,255,255,.07)");
+  glow.addColorStop(1, "rgba(255,255,255,0)");
+  bgCtx.fillStyle = glow;
+  bgCtx.fillRect(0, 0, W + 80, H + 80);
+
+  const fruitSprites = KINDS.map((_, kind) => {
+    const layer = createLayer(spriteSize, spriteSize, scale);
+    if (!layer) return null;
+    drawFruitBody(layer.ctx, 64, 64, 32, kind, 0, false);
+    return layer.canvas;
+  });
+  if (fruitSprites.some((sprite) => sprite === null)) return null;
+
+  drawBomb(bombLayer.ctx, 64, 64, 32, false);
+  return {
+    scale,
+    background: background.canvas,
+    fruitSprites: fruitSprites as HTMLCanvasElement[],
+    bombSprite: bombLayer.canvas,
+  };
+}
+
+function drawBombFlame(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  const flicker = 0.75 + Math.sin(performance.now() / 45 + x) * 0.15;
   ctx.fillStyle = `rgba(255,190,60,${flicker.toFixed(2)})`;
   ctx.beginPath();
-  ctx.arc(r * 0.35, -r * 1.92, r * 0.2, 0, Math.PI * 2);
+  ctx.arc(x + r * 0.35, y - r * 1.92, r * 0.2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.restore();
 }
 
 function drawFruitSlice(
   ctx: CanvasRenderingContext2D,
   world: FruitSliceWorld,
   blade: BladePoint[],
+  cache: RenderCache | null,
 ): void {
   ctx.save();
 
@@ -165,24 +240,8 @@ function drawFruitSlice(
     );
   }
 
-  const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, "#241a30");
-  bg.addColorStop(1, "#171221");
-  ctx.fillStyle = bg;
-  ctx.fillRect(-40, -40, W + 80, H + 80);
-
-  const glow = ctx.createRadialGradient(
-    W / 2,
-    H * 0.55,
-    20,
-    W / 2,
-    H * 0.55,
-    W * 0.8,
-  );
-  glow.addColorStop(0, "rgba(255,255,255,.07)");
-  glow.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
+  if (cache) ctx.drawImage(cache.background, -40, -40, W + 80, H + 80);
+  else ctx.fillRect(0, 0, W, H);
 
   for (const spark of world.sparks) {
     ctx.globalAlpha = Math.max(0, spark.life);
@@ -200,7 +259,27 @@ function drawFruitSlice(
   ctx.globalAlpha = 1;
 
   for (const item of world.items) {
-    if (item.bomb) drawBomb(ctx, item.x, item.y, item.r);
+    if (item.bomb && cache) {
+      ctx.drawImage(
+        cache.bombSprite,
+        item.x - item.r * 2,
+        item.y - item.r * 2,
+        item.r * 4,
+        item.r * 4,
+      );
+      drawBombFlame(ctx, item.x, item.y, item.r);
+    } else if (!item.bomb && cache) {
+      const sprite = cache.fruitSprites[item.kind];
+      if (sprite) {
+        ctx.save();
+        ctx.translate(item.x, item.y);
+        ctx.rotate(item.rot);
+        ctx.drawImage(sprite, -item.r * 2, -item.r * 2, item.r * 4, item.r * 4);
+        ctx.restore();
+      } else {
+        drawFruitBody(ctx, item.x, item.y, item.r, item.kind, item.rot, false);
+      }
+    } else if (item.bomb) drawBomb(ctx, item.x, item.y, item.r);
     else drawFruitBody(ctx, item.x, item.y, item.r, item.kind, item.rot, false);
   }
 
@@ -237,6 +316,7 @@ function drawFruitSlice(
 
 export default function FruitSlice({
   worldRef,
+  renderWorldRef,
   role,
   canSlice,
   onSweep,
@@ -477,20 +557,35 @@ export default function FruitSlice({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const canvasScale = () => getCanvasScale(window.devicePixelRatio);
     const fit = () => {
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = W * dpr;
-      canvas.height = H * dpr;
+      const dpr = canvasScale();
+      const width = Math.round(W * dpr);
+      const height = Math.round(H * dpr);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return dpr;
     };
-    fit();
-    window.addEventListener("resize", fit);
+    let scale = fit();
+    let renderCache = createRenderCache(scale);
+    const resize = () => {
+      const nextScale = fit();
+      if (nextScale !== scale) {
+        scale = nextScale;
+        renderCache = createRenderCache(scale);
+      }
+    };
+    window.addEventListener("resize", resize);
 
     let last = performance.now();
     let raf = 0;
 
     const loop = (time: number) => {
       raf = requestAnimationFrame(loop);
+      if (canvasScale() !== scale) resize();
       const dt = Math.min((time - last) / 16.666, 2.5);
       last = time;
 
@@ -498,12 +593,7 @@ export default function FruitSlice({
       if (!world) return;
 
       const now = performance.now();
-      while (
-        bladeRef.current.length > 0 &&
-        now - bladeRef.current[0].t > 300
-      ) {
-        bladeRef.current.shift();
-      }
+      expireBladePoints(bladeRef.current, now);
 
       if (roleRef.current === "owner" && world.phase === "playing") {
         const { events, result } = update(world, dt);
@@ -511,8 +601,12 @@ export default function FruitSlice({
         if (result) onResultRef.current(result);
       }
 
-      if (roleRef.current === "owner") onFrameRef.current(world);
-      drawFruitSlice(ctx, world, bladeRef.current);
+      onFrameRef.current(time);
+      const renderWorld =
+        roleRef.current === "owner"
+          ? world
+          : renderWorldRef.current ?? world;
+      drawFruitSlice(ctx, renderWorld, bladeRef.current, renderCache);
     };
 
     raf = requestAnimationFrame(loop);
@@ -523,10 +617,10 @@ export default function FruitSlice({
 
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", fit);
+      window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [playEvents, worldRef]);
+  }, [playEvents, renderWorldRef, worldRef]);
 
   const livesText = Array.from(
     { length: lives },

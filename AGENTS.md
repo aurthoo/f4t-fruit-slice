@@ -74,7 +74,7 @@ Owner-authoritative. Owns the world ref, epoch/revision/phase/reason/players, an
 
 ## Testing
 
-- `pnpm test`: 7 `node:test` tests (stores/layout) + 36 Vitest tests (fruit scoring/lives/combos/results, seats/latch/validation/start gating) = 43 passing.
+- `pnpm test`: 7 `node:test` tests (stores/layout) + 45 Vitest tests (fruit scoring/lives/combos/results, seats/latch/validation/start gating, snapshot interpolation, canvas scale, blade trail) = 52 passing.
 - `pnpm lint` and `pnpm build` must be clean before claiming a change.
 - Mock harness: three iframes (host/guest/spectator) under a local mock parent, relaying TCP envelopes. It verifies lobby gating, owner/guest scoring convergence, spectator read-only input, pause/end/reseat, and revision/snapshot flow. It does not replace real Free4Talk developer mode with a second human profile; label such runs mock-verified and state the limit.
 - Real-dev-mode check: two browser profiles in one Free4Talk room (`?app-store-dev=true`), host/guest ready/start, both slices on one board, third participant read-only, host leave -> pause/end, reload/resync.

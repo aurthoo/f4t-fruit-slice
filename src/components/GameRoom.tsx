@@ -217,6 +217,7 @@ export default function GameRoom({ sendTcp }: GameRoomProps) {
   return (
     <FruitSlice
       worldRef={game.worldRef}
+      renderWorldRef={game.renderWorldRef}
       role={game.role}
       canSlice={game.canSlice}
       onSweep={game.sendSweep}

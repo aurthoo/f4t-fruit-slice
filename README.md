@@ -139,7 +139,7 @@ The game store uses the persist key `fruit-slice-store`. The previous `breakout-
 
 - Mock-verified: three-iframe harness (host/guest/spectator) confirmed lobby gating, owner and guest scoring convergence, spectator read-only input, pause/end/reseat, revision flow, and no resync loop during play.
 - Not run: real Free4Talk developer mode with two human profiles; that environment was not available here. Repeat that check before treating the resubmission as fully verified.
-- Gates: `pnpm lint` 0 errors/0 warnings; `pnpm build` OK; `pnpm test` 43/43 (7 node:test + 36 Vitest).
+- Gates: `pnpm lint` 0 errors/0 warnings; `pnpm build` OK; `pnpm test` 52/52 (7 node:test + 45 Vitest).
 
 ## Publishing Requirements
 
