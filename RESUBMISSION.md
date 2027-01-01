@@ -8,12 +8,14 @@ GitHub Username: hasib-devs
 GitHub Repository: f4t-fruit-slice
 App Path: /
 
-Contact Email: developer@example.com
+Contact Email: [replace with current contact email]
 
 Note (resubmission after the Multi-User Interaction rejection):
 
-The app now supports two players on one shared board. The host is authoritative; both players must ready before the host starts; each fruit is scored for the player who sliced it; both players share three hearts; extra guests are read-only spectators. A seated guest leaving pauses the round, the host can end it, and a replacement is seated only in a new game.
+The app provides a shared real-time game for two participants in the same room. Both participants press READY, then the host starts the round. The host and guest can each slice fruit on the same board. Guest sweeps are sent to the host; the host applies the hit and publishes the updated shared board and scores to both participants. Each slice is credited to its player, both share three hearts, and additional guests are read-only spectators. If the seated guest leaves, the round pauses until the host ends it and starts a new round.
 
-Verification: a local three-iframe mock parent (host/guest/spectator) confirmed lobby gating, owner and guest score convergence, spectator read-only input, pause/end/reseat, and revision flow. Real Free4Talk developer mode with two human profiles was not available in this environment, so that specific check was not run. pnpm lint, pnpm build, and pnpm test (43 tests) pass. This is a static GitHub Pages build with no app server, accounts, or personal-data collection.
+Suggested review steps: open the app as the host and in a second profile in the same room; press READY in both profiles; have the host start; then slice fruit from each profile and confirm the same board, per-player scores, and shared hearts update on both screens. A third profile can confirm the spectator is read-only.
 
-Version: 1.2.0
+Verification: the local three-iframe mock parent (host/guest/spectator) confirmed lobby gating, owner and guest score convergence, spectator read-only input, pause/end/reseat, and revision flow. Real Free4Talk developer mode with two human profiles has not been run for this revision. `pnpm lint` and `pnpm build` pass; `pnpm test` passes 52 tests (7 `node:test` + 45 Vitest). This is a static GitHub Pages build with no app server, accounts, or personal-data collection.
+
+Version: 1.2.1

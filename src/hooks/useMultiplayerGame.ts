@@ -24,6 +24,9 @@ import { interpolateWorld } from "../utils/snapshotInterpolation";
 import type { Free4TalkParticipant } from "../store/free4talkStore";
 
 type Role = "owner" | "guest" | "spectator";
+const PERF_DEBUG_ENABLED =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).has("perfDebug");
 
 interface View {
   role: Role;
@@ -69,6 +72,23 @@ function isNewer(
 
 export function useMultiplayerGame(options: Options) {
   const { sendTcp, me, remote } = options;
+  const perfDebug = PERF_DEBUG_ENABLED;
+  const netPerfRef = useRef({
+    windowStart: 0,
+    sweepsSent: 0,
+    sweepsReceived: 0,
+    snapshotsSent: 0,
+    snapshotsReceived: 0,
+    invalidSnapshots: 0,
+    staleSnapshots: 0,
+    snapshotBuildMs: 0,
+    sendCalls: 0,
+    sendCallMs: 0,
+    sweepApplyMs: 0,
+    snapshotGapMs: 0,
+    snapshotGaps: 0,
+    lastSnapshotAt: 0,
+  });
 
   const worldRef = useRef<FruitSliceWorld | null>(null);
   if (worldRef.current === null) worldRef.current = createWorld();
@@ -116,13 +136,20 @@ export function useMultiplayerGame(options: Options) {
 
   const send = useCallback(
     (to: string | string[], data: unknown) => {
+      const startedAt = perfDebug ? performance.now() : 0;
       try {
         sendTcp(to, data);
       } catch {
         // Networking is best-effort; the next state message resyncs.
+      } finally {
+        if (perfDebug) {
+          const stats = netPerfRef.current;
+          stats.sendCalls++;
+          stats.sendCallMs += performance.now() - startedAt;
+        }
       }
     },
-    [sendTcp],
+    [sendTcp, perfDebug],
   );
 
   const publish = useCallback(() => {
@@ -136,6 +163,7 @@ export function useMultiplayerGame(options: Options) {
     syncMeta(worldRef.current);
 
     revisionRef.current += 1;
+    const buildStartedAt = perfDebug ? performance.now() : 0;
     const snapshot: SessionSnapshot = {
       epoch: epochRef.current,
       revision: revisionRef.current,
@@ -144,8 +172,13 @@ export function useMultiplayerGame(options: Options) {
       players: playersRef.current.map((player) => ({ ...player })),
       world: cloneWorld(worldRef.current ?? createWorld()),
     };
+    if (perfDebug) {
+      const stats = netPerfRef.current;
+      stats.snapshotsSent++;
+      stats.snapshotBuildMs += performance.now() - buildStartedAt;
+    }
     send(recipientIds, { type: "STATE", snapshot });
-  }, [send, syncMeta]);
+  }, [send, syncMeta, perfDebug]);
 
   const finish = useCallback(
     (result: GameResult) => {
@@ -187,6 +220,7 @@ export function useMultiplayerGame(options: Options) {
         const world = worldRef.current;
         if (!world || world.phase !== "playing") return;
 
+        const sweepStartedAt = perfDebug ? performance.now() : 0;
         const { result } = bladeSweep(
           world,
           message.x1,
@@ -195,6 +229,11 @@ export function useMultiplayerGame(options: Options) {
           message.y2,
           from,
         );
+        if (perfDebug) {
+          const stats = netPerfRef.current;
+          stats.sweepsReceived++;
+          stats.sweepApplyMs += performance.now() - sweepStartedAt;
+        }
         if (result) {
           finish(result);
         } else {
@@ -216,16 +255,21 @@ export function useMultiplayerGame(options: Options) {
           players: playersRef.current.map((player) => ({ ...player })),
           world: cloneWorld(worldRef.current ?? createWorld()),
         };
+        if (perfDebug) {
+          const stats = netPerfRef.current;
+          stats.snapshotsSent++;
+        }
         send(from, { type: "STATE", snapshot });
       }
     },
-    [commit, finish, publish, send],
+    [commit, finish, publish, send, perfDebug],
   );
 
   const applySnapshot = useCallback(
     (snapshot: SessionSnapshot) => {
       if (viewRef.current.role === "owner") return;
       if (!validateSnapshot(snapshot)) {
+        if (perfDebug) netPerfRef.current.invalidSnapshots++;
         if (resyncTimerRef.current === null) {
           resyncTimerRef.current = window.setTimeout(() => {
             resyncTimerRef.current = null;
@@ -237,10 +281,22 @@ export function useMultiplayerGame(options: Options) {
         }
         return;
       }
-      if (!isNewer(snapshot, snapshotRef.current)) return;
+      if (!isNewer(snapshot, snapshotRef.current)) {
+        if (perfDebug) netPerfRef.current.staleSnapshots++;
+        return;
+      }
 
       snapshotRef.current = snapshot;
       const receivedAt = performance.now();
+      if (perfDebug) {
+        const stats = netPerfRef.current;
+        if (stats.lastSnapshotAt > 0) {
+          stats.snapshotGapMs += receivedAt - stats.lastSnapshotAt;
+          stats.snapshotGaps++;
+        }
+        stats.lastSnapshotAt = receivedAt;
+        stats.snapshotsReceived++;
+      }
       const latestRenderSnapshot = latestRenderSnapshotRef.current;
       previousRenderSnapshotRef.current =
         latestRenderSnapshot?.epoch === snapshot.epoch
@@ -276,7 +332,7 @@ export function useMultiplayerGame(options: Options) {
         conflict: false,
       });
     },
-    [send, syncMeta, commit, me?.id],
+    [send, syncMeta, commit, me?.id, perfDebug],
   );
 
   const handleMessage = useCallback(
@@ -529,6 +585,7 @@ export function useMultiplayerGame(options: Options) {
       if (phaseRef.current !== "playing") return;
       const ownerId = playersRef.current.find((player) => player.seat === 1)?.id;
       if (!ownerId) return;
+      if (perfDebug) netPerfRef.current.sweepsSent++;
       send(ownerId, {
         type: "SWEEP",
         x1,
@@ -537,11 +594,70 @@ export function useMultiplayerGame(options: Options) {
         y2,
       } satisfies ClientMessage);
     },
-    [finish, send],
+    [finish, send, perfDebug],
   );
 
   const onFrame = useCallback(
     (time: number) => {
+      if (perfDebug) {
+        const stats = netPerfRef.current;
+        if (stats.windowStart === 0) stats.windowStart = time;
+        const elapsedMs = time - stats.windowStart;
+        if (elapsedMs >= 2000) {
+          const seconds = elapsedMs / 1000;
+          console.info("[FRUIT-PERF:NETWORK]", {
+            role: viewRef.current.role,
+            sweepsSentPerSecond: Number((stats.sweepsSent / seconds).toFixed(1)),
+            sweepsReceivedPerSecond: Number(
+              (stats.sweepsReceived / seconds).toFixed(1),
+            ),
+            snapshotsSentPerSecond: Number(
+              (stats.snapshotsSent / seconds).toFixed(1),
+            ),
+            snapshotsReceivedPerSecond: Number(
+              (stats.snapshotsReceived / seconds).toFixed(1),
+            ),
+            averageSnapshotGapMs: stats.snapshotGaps
+              ? Number((stats.snapshotGapMs / stats.snapshotGaps).toFixed(1))
+              : 0,
+            averageSnapshotBuildMs: stats.snapshotsSent
+              ? Number((stats.snapshotBuildMs / stats.snapshotsSent).toFixed(2))
+              : 0,
+            approximateSnapshotPayloadChars:
+              viewRef.current.role === "owner"
+                ? JSON.stringify({
+                    epoch: epochRef.current,
+                    revision: revisionRef.current,
+                    phase: phaseRef.current,
+                    reason: reasonRef.current,
+                    players: playersRef.current,
+                    world: worldRef.current,
+                  }).length
+                : null,
+            averageSweepApplyMs: stats.sweepsReceived
+              ? Number((stats.sweepApplyMs / stats.sweepsReceived).toFixed(3))
+              : 0,
+            averageSendCallMs: stats.sendCalls
+              ? Number((stats.sendCallMs / stats.sendCalls).toFixed(3))
+              : 0,
+            invalidSnapshots: stats.invalidSnapshots,
+            staleSnapshots: stats.staleSnapshots,
+          });
+          stats.windowStart = time;
+          stats.sweepsSent = 0;
+          stats.sweepsReceived = 0;
+          stats.snapshotsSent = 0;
+          stats.snapshotsReceived = 0;
+          stats.invalidSnapshots = 0;
+          stats.staleSnapshots = 0;
+          stats.snapshotBuildMs = 0;
+          stats.sendCalls = 0;
+          stats.sendCallMs = 0;
+          stats.sweepApplyMs = 0;
+          stats.snapshotGapMs = 0;
+          stats.snapshotGaps = 0;
+        }
+      }
       if (viewRef.current.role !== "owner") {
         const latest = latestRenderSnapshotRef.current;
         if (!latest) return;
@@ -576,7 +692,7 @@ export function useMultiplayerGame(options: Options) {
       lastPublishRef.current = now;
       publish();
     },
-    [publish],
+    [publish, perfDebug],
   );
 
   const onResult = useCallback(

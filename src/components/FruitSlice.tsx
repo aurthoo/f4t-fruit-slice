@@ -23,6 +23,10 @@ interface BladePoint {
   t: number;
 }
 
+const PERF_DEBUG_ENABLED =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).has("perfDebug");
+
 interface ScoreEntry {
   id: string;
   score: number;
@@ -330,6 +334,16 @@ export default function FruitSlice({
   onToggleMute,
   overlay,
 }: FruitSliceProps) {
+  const perfDebug = PERF_DEBUG_ENABLED;
+  const renderPerfRef = useRef({
+    windowStart: 0,
+    frames: 0,
+    intervalTotalMs: 0,
+    workTotalMs: 0,
+    updateTotalMs: 0,
+    drawTotalMs: 0,
+    intervals: [] as number[],
+  });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bladeRef = useRef<BladePoint[]>([]);
   const holdingRef = useRef(false);
@@ -585,8 +599,10 @@ export default function FruitSlice({
 
     const loop = (time: number) => {
       raf = requestAnimationFrame(loop);
+      const frameWorkStartedAt = perfDebug ? performance.now() : 0;
       if (canvasScale() !== scale) resize();
       const dt = Math.min((time - last) / 16.666, 2.5);
+      const frameIntervalMs = time - last;
       last = time;
 
       const world = worldRef.current;
@@ -595,10 +611,13 @@ export default function FruitSlice({
       const now = performance.now();
       expireBladePoints(bladeRef.current, now);
 
+      let updateMs = 0;
       if (roleRef.current === "owner" && world.phase === "playing") {
+        const updateStartedAt = perfDebug ? performance.now() : 0;
         const { events, result } = update(world, dt);
         playEvents(events);
         if (result) onResultRef.current(result);
+        if (perfDebug) updateMs = performance.now() - updateStartedAt;
       }
 
       onFrameRef.current(time);
@@ -606,7 +625,59 @@ export default function FruitSlice({
         roleRef.current === "owner"
           ? world
           : renderWorldRef.current ?? world;
+      const drawStartedAt = perfDebug ? performance.now() : 0;
       drawFruitSlice(ctx, renderWorld, bladeRef.current, renderCache);
+      if (perfDebug) {
+        const stats = renderPerfRef.current;
+        if (stats.windowStart === 0) stats.windowStart = time;
+        stats.frames++;
+        stats.intervalTotalMs += frameIntervalMs;
+        stats.workTotalMs += performance.now() - frameWorkStartedAt;
+        stats.updateTotalMs += updateMs;
+        stats.drawTotalMs += performance.now() - drawStartedAt;
+        stats.intervals.push(frameIntervalMs);
+
+        const elapsedMs = time - stats.windowStart;
+        if (elapsedMs >= 2000) {
+          const sortedIntervals = [...stats.intervals].sort((a, b) => a - b);
+          const p95Index = Math.min(
+            sortedIntervals.length - 1,
+            Math.floor(sortedIntervals.length * 0.95),
+          );
+          console.info("[FRUIT-PERF:RENDER]", {
+            role: roleRef.current,
+            fps: Number(((stats.frames * 1000) / elapsedMs).toFixed(1)),
+            averageFrameIntervalMs: stats.frames
+              ? Number((stats.intervalTotalMs / stats.frames).toFixed(2))
+              : 0,
+            p95FrameIntervalMs: sortedIntervals.length
+              ? Number(sortedIntervals[p95Index].toFixed(2))
+              : 0,
+            averageWorkMs: stats.frames
+              ? Number((stats.workTotalMs / stats.frames).toFixed(2))
+              : 0,
+            averageUpdateMs: stats.frames
+              ? Number((stats.updateTotalMs / stats.frames).toFixed(3))
+              : 0,
+            averageDrawMs: stats.frames
+              ? Number((stats.drawTotalMs / stats.frames).toFixed(2))
+              : 0,
+            dpr: window.devicePixelRatio,
+            canvasBackingSize: `${canvas.width}x${canvas.height}`,
+            items: renderWorld.items.length,
+            halves: renderWorld.halves.length,
+            sparks: renderWorld.sparks.length,
+            floaters: renderWorld.floats.length,
+          });
+          stats.windowStart = time;
+          stats.frames = 0;
+          stats.intervalTotalMs = 0;
+          stats.workTotalMs = 0;
+          stats.updateTotalMs = 0;
+          stats.drawTotalMs = 0;
+          stats.intervals = [];
+        }
+      }
     };
 
     raf = requestAnimationFrame(loop);
@@ -620,7 +691,7 @@ export default function FruitSlice({
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [playEvents, renderWorldRef, worldRef]);
+  }, [perfDebug, playEvents, renderWorldRef, worldRef]);
 
   const livesText = Array.from(
     { length: lives },
